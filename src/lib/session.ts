@@ -8,6 +8,7 @@ import {
   toStoredTestBlock, testAnswerDocId,
   type StoredTestBlockSlide, type TestBlockShowSlide, type TestState, type TestAnswerDoc, type SurveyState,
 } from './selfPacedTest'
+import type { SessionPrework } from './prework'
 
 /* ─────────────────────────────────────────────────────────────────────────
    Shared types
@@ -138,7 +139,8 @@ export interface Session {
   slides:        StoredSlide[]
   currentSlide:  number
   currentPhase:  SlidePhase
-  status:        'active' | 'ended'
+  /** 'prework': answers are being collected before the show (Share before the show). */
+  status:        'active' | 'ended' | 'prework'
   createdAt:     Timestamp
   /** Who the session is with ("Sydney team") — typed by the host when ending. */
   label?:        string
@@ -163,6 +165,8 @@ export interface Session {
   tests?:         Record<string, TestState>
   /** Surveys' open / closed state, keyed by block id. */
   surveys?:       Record<string, SurveyState>
+  /** Set when this session belongs to a group sent questions before the show. */
+  prework?:       SessionPrework
 }
 
 export interface Response {
@@ -175,6 +179,8 @@ export interface Response {
   respondentId?:    string
   submittedAt:    Timestamp
   quizPoints?:    { answer: number; speed: number }
+  /** Sent through the before-the-show link. */
+  prework?:       boolean
 }
 
 /* ─────────────────────────────────────────────────────────────────────────
@@ -317,7 +323,8 @@ function toStoredSlide(s: any): StoredSlide {
     }
 }
 
-export async function createSession(title: string, rawSlides: any[], isQuiz?: boolean): Promise<string> {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function createSession(title: string, rawSlides: any[], isQuiz?: boolean, extra?: Record<string, unknown>): Promise<string> {
   const slides: StoredSlide[] = rawSlides.map(toStoredSlide)
 
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -336,6 +343,7 @@ export async function createSession(title: string, rawSlides: any[], isQuiz?: bo
       createdAt:    serverTimestamp(),
       ownerId:      auth.currentUser?.uid ?? null,
       ...(isQuiz ? { isQuiz: true } : {}),
+      ...(extra ?? {}),
     })
     return code
   }
@@ -451,6 +459,8 @@ export interface SubmitPayload {
   respondentEmoji?: string
   respondentId?:    string
   quizPoints?:      { answer: number; speed: number }
+  /** Sent through the before-the-show link. */
+  prework?:         boolean
 }
 
 export async function submitResponse(

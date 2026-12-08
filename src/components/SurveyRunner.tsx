@@ -45,7 +45,7 @@ function cleanAnswers(qs: StoredTestQuestion[], answers: Record<string, TestAnsw
   return out
 }
 
-export function SurveyRunner({ code, block, state, defaultName = '', onBack, standalone = false }: {
+export function SurveyRunner({ code, block, state, defaultName = '', onBack, standalone = false, onSent }: {
   code:         string
   block:        StoredTestBlockSlide
   state:        SurveyState | undefined
@@ -55,6 +55,8 @@ export function SurveyRunner({ code, block, state, defaultName = '', onBack, sta
   onBack?:      () => void
   /** Opened from the survey link, outside a live session. */
   standalone?:  boolean
+  /** Told once the answers have gone (the before-the-show page counts people). */
+  onSent?:      (name: string) => void
 }) {
   const key = `alaya-survey:${code.toUpperCase()}:${block.id}`
   const qs = block.questions
@@ -131,6 +133,7 @@ export function SurveyRunner({ code, block, state, defaultName = '', onBack, sta
         await writeTestSheetRest(code, block.id, draft.id, fields, true)
       }
       save({ ...draft, submitted: true })
+      onSent?.(block.askNames ? draft.name.trim() : '')
     } catch (e2) {
       console.error('Survey: could not send —', e2)
       setSendError(navigator.onLine

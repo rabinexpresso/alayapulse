@@ -13,6 +13,7 @@ const Results = lazy(() => import('@/pages/Results'))
 const Shared  = lazy(() => import('@/pages/Shared'))
 const Guide   = lazy(() => import('@/pages/Guide'))
 const Survey  = lazy(() => import('@/pages/Survey'))
+const Prework = lazy(() => import('@/pages/Prework'))
 
 // Minimal branded spinner shown while a page chunk downloads (<100ms on fast wifi)
 function PageLoader() {
@@ -41,6 +42,7 @@ function App() {
           <Route path="/guide"              element={<Guide />} />
           <Route path="/s/:code"            element={<Survey />} />
           <Route path="/s/:code/:blockId"   element={<Survey />} />
+          <Route path="/p/:code"            element={<Prework />} />
         </Routes>
       </Suspense>
     </BrowserRouter>

@@ -1,6 +1,12 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef, createContext, useContext, type ReactNode } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
-import { createSession, updateSessionState, updateSessionSlides, subscribeToViewerCount } from '@/lib/session'
+import { createSession, updateSessionState, updateSessionSlides, subscribeToViewerCount, subscribeToSession, type Session } from '@/lib/session'
+import {
+  EMPTY_PREWORK, loadDeckPrework, saveDeckPrework, createGroupSession, updateGroupSession, syncGroupSession, startGroupShow,
+  preworkOpen, subscribePreworkCounts, preworkLink, closeSummary, savePreworkResults,
+  type DeckPrework, type PreworkGroup, type SessionPrework,
+} from '@/lib/prework'
+import { ShareBeforeShowDialog, StartPickDialog, type GroupDraft } from '@/components/ShareBeforeShow'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   DndContext, closestCenter,
@@ -14,11 +20,12 @@ import {
 import {
   Plus, Minus, Trash2, GripVertical, FileText, Copy,
   Cloud, AlignLeft, AlignCenter, AlignRight, Star, Upload, Play,
-  LayoutList, Bookmark, BookmarkCheck, Monitor, LayoutGrid,
+  LayoutList, Monitor, LayoutGrid,
   Video, Type, List, Quote, Users, BarChart2, PieChart,
   X, Table2, Check, Undo2, Redo2, Trophy, ImageIcon,
   ChevronUp, ChevronDown, ChevronsUp, ChevronsDown, Clock,
   Share2, Link2, ListOrdered, ClipboardCheck, ListChecks, ChevronRight, ClipboardList,
+  ArrowLeft, Download, Eye, Save, SlidersHorizontal,
 } from 'lucide-react'
 import { AlayaMark } from '@/components/AlayaMark'
 import { PersistentHtmlIframe } from '@/components/PersistentHtmlIframe'
@@ -842,6 +849,23 @@ export default function Create() {
   const [shareState,    setShareState]    = useState<'idle' | 'loading' | 'copied'>('idle')
   const [shareError,    setShareError]    = useState<string | null>(null)
   const shareMenuRef = useRef<HTMLDivElement>(null)
+  // Share before the show: the deck's groups and settings, each group's
+  // session, and how many people have answered
+  const [prework, setPrework] = useState<DeckPrework>(EMPTY_PREWORK)
+  const preworkRef = useRef(prework)
+  preworkRef.current = prework
+  const [groupSessions, setGroupSessions] = useState<Record<string, Session | null>>({})
+  const [groupCounts, setGroupCounts] = useState<Record<string, { people: number; perSlide: Record<string, number> }>>({})
+  const [showShareBefore, setShowShareBefore] = useState(false)
+  const [showStartPick, setShowStartPick] = useState(false)
+  const [startMenuOpen, setStartMenuOpen] = useState(false)
+  const startMenuRef = useRef<HTMLDivElement>(null)
+  // A question with answers from before the show, about to be deleted
+  const [deleteAsk, setDeleteAsk] = useState<string | null>(null)
+  const [stripCopied, setStripCopied] = useState(false)
+  // "Saved 2 minutes ago" under the deck title
+  const [lastSavedAt, setLastSavedAt] = useState<number | null>(deckFromState?.updatedAt ?? null)
+  const [, setClockTick] = useState(0)
   // Auto-split toast — appears briefly after importing an HTML deck that
   // was detected as a multi-slide slideshow. Lets the user undo if the
   // detection was wrong (e.g. the file isn't actually a slideshow).
@@ -1046,7 +1070,10 @@ export default function Create() {
         }
       }
       setSavedToast(true)
+      setLastSavedAt(Date.now())
       setTimeout(() => setSavedToast(false), 2500)
+      // Links still collecting answers get the edited questions
+      if (b === 'cloud' && preworkRef.current.groups.length) void syncOpenGroups(slidesToSave as Slide[])
       return deck.id
     } catch (err) {
       console.error('Save failed:', err)
@@ -1776,6 +1803,207 @@ export default function Create() {
     }
   }
 
+  /* ── Share before the show ──────────────────────────────────────── */
+
+  // The deck's groups live next to the deck in the account
+  useEffect(() => {
+    if (!currentDeckId || storageBackend !== 'cloud') return
+    let cancelled = false
+    waitForAuth()
+      .then(u => (u ? loadDeckPrework(currentDeckId) : null))
+      .then(p => { if (!cancelled && p) setPrework(p) })
+      .catch(e => console.warn('Could not load the before-the-show groups:', e))
+    return () => { cancelled = true }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentDeckId, storageBackend])
+
+  // Each group's session and answer count, live
+  const groupCodes = prework.groups.map(g => g.code).join(',')
+  useEffect(() => {
+    const codes = groupCodes ? groupCodes.split(',') : []
+    const offs = codes.flatMap(code => [
+      subscribeToSession(code, s => setGroupSessions(prev => ({ ...prev, [code]: s }))),
+      subscribePreworkCounts(code, c => setGroupCounts(prev => ({ ...prev, [code]: c }))),
+    ])
+    return () => offs.forEach(off => off())
+  }, [groupCodes])
+
+  // Keeps "Saved 2 minutes ago" current
+  useEffect(() => {
+    const t = setInterval(() => setClockTick(n => n + 1), 30000)
+    return () => clearInterval(t)
+  }, [])
+
+  // Ctrl+S saves, wherever the cursor is
+  const saveDeckRef = useRef(saveDeck)
+  saveDeckRef.current = saveDeck
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) { e.preventDefault(); void saveDeckRef.current() }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  // Close the Start Show menu when clicking elsewhere
+  useEffect(() => {
+    if (!startMenuOpen) return
+    const h = (e: MouseEvent) => { if (startMenuRef.current && !startMenuRef.current.contains(e.target as Node)) setStartMenuOpen(false) }
+    document.addEventListener('mousedown', h)
+    return () => document.removeEventListener('mousedown', h)
+  }, [startMenuOpen])
+
+  const perSlideAnswers = useMemo(() => {
+    const m: Record<string, number> = {}
+    for (const c of Object.values(groupCounts)) for (const [k, v] of Object.entries(c.perSlide)) m[k] = (m[k] ?? 0) + v
+    return m
+  }, [groupCounts])
+  const preworkPeople = prework.groups.reduce((n, g) => n + (groupCounts[g.code]?.people ?? 0), 0)
+  const preworkBlocked = storageBackend === 'browser'
+    ? 'Share before the show needs the deck saved to your account, so another computer on the day still knows your groups. Your decks are saved in this browser only at the moment.'
+    : null
+
+  /** The deck as a running show needs it (pictures uploaded, blocks folded). */
+  const showSlidesNow = async (list: Slide[] = slides) => {
+    const userSlug = auth.currentUser?.email?.split('@')[0].toLowerCase().replace(/[^a-z0-9]/g, '-') ?? auth.currentUser?.uid
+    const cloudSlides = await toCloudinarySlides(isQuiz ? withLeaderboard(list) : list, userSlug)
+    return collapseTestBlocks(cloudSlides)
+  }
+
+  /** Links still collecting answers get the current questions and settings. */
+  async function syncOpenGroups(list?: Slide[], settings: DeckPrework = preworkRef.current) {
+    const live = settings.groups.filter(g => groupSessions[g.code]?.status === 'prework')
+    const others = settings.groups.filter(g => groupSessions[g.code] && groupSessions[g.code]!.status !== 'prework' && groupSessions[g.code]!.status !== 'ended')
+    if (!live.length && !others.length) return
+    try {
+      const show = live.length ? await showSlidesNow(list) : []
+      await Promise.all([
+        ...live.map(g => syncGroupSession(g.code, show, isQuiz, settings, true)),
+        ...others.map(g => syncGroupSession(g.code, [], isQuiz, settings, false)),
+      ])
+    } catch (e) { console.warn('Could not update the before-the-show links:', e) }
+  }
+
+  const keepPrework = async (next: DeckPrework, deckId = currentDeckId) => {
+    setPrework(next)
+    // Kept in the account only (a deck saved in this browser can't have groups)
+    if (deckId && storageBackend !== 'browser' && auth.currentUser) await saveDeckPrework(deckId, next)
+  }
+
+  const preworkSettings = async (patch: Partial<Pick<DeckPrework, 'slideIds' | 'askNames' | 'duringShow'>>) => {
+    const next = { ...preworkRef.current, ...patch }
+    preworkRef.current = next
+    try {
+      await keepPrework(next)
+      await syncOpenGroups(undefined, next)
+    } catch (e) {
+      console.error('Could not save the before-the-show settings:', e)
+      setSaveError('Couldn’t save that change — check you’re signed in.')
+      setTimeout(() => setSaveError(null), 6000)
+    }
+  }
+
+  const addPreworkGroup = async (d: GroupDraft) => {
+    const deckId = currentDeckId ?? await saveDeck('cloud')
+    if (!deckId) throw new Error('Save the deck to your account first, then try again.')
+    const show = await showSlidesNow()
+    const settings = preworkRef.current
+    const code = await createGroupSession(deckTitle, show, isQuiz, settings, d)
+    const g: PreworkGroup = {
+      id: uid(), code, name: d.name, closeMode: d.closeMode, createdAt: Date.now(),
+      ...(d.sessionDate ? { sessionDate: d.sessionDate } : {}),
+      ...(d.closeMode === 'date' && d.closeAt ? { closeAt: d.closeAt } : {}),
+    }
+    await keepPrework({ ...settings, groups: [...settings.groups, g] }, deckId)
+  }
+
+  const updatePreworkGroup = async (g: PreworkGroup, patch: Partial<GroupDraft>) => {
+    const ng: PreworkGroup = { ...g, ...patch }
+    if (ng.closeMode !== 'date') delete ng.closeAt
+    const settings = preworkRef.current
+    await keepPrework({ ...settings, groups: settings.groups.map(x => (x.id === g.id ? ng : x)) })
+    await updateGroupSession(g.code, {
+      groupName: ng.name, label: ng.name, closeMode: ng.closeMode, closeAt: ng.closeMode === 'date' ? ng.closeAt ?? null : null,
+      ...(patch.sessionDate !== undefined ? { sessionDate: patch.sessionDate ?? null } : {}),
+    })
+  }
+
+  const closePreworkGroup = async (g: PreworkGroup, closed: boolean) => {
+    // Opening again after the show started, or after its closing date:
+    // it stays open until closed by hand
+    const reopenByHand = !closed && (
+      (g.closeMode === 'show' && groupSessions[g.code]?.status !== 'prework') ||
+      (g.closeMode === 'date' && !!g.closeAt && g.closeAt <= Date.now()))
+    if (reopenByHand) {
+      const settings = preworkRef.current
+      await keepPrework({ ...settings, groups: settings.groups.map(x => (x.id === g.id ? { ...x, closeMode: 'manual' as const, closeAt: undefined } : x)) })
+    }
+    await updateGroupSession(g.code, { closed, ...(reopenByHand ? { closeMode: 'manual' as const, closeAt: null } : {}) })
+  }
+
+  const removePreworkGroup = async (g: PreworkGroup, label: string) => {
+    if (currentDeckId) await savePreworkResults('cloud', currentDeckId, g.code, label).catch(e => console.warn('Could not save the group to Results:', e))
+    await updateGroupSession(g.code, { closed: true }).catch(() => { /* already gone */ })
+    const settings = preworkRef.current
+    await keepPrework({ ...settings, groups: settings.groups.filter(x => x.id !== g.id) })
+  }
+
+  /** The show for one group: same join code, its answers already on the slides. */
+  const startGroup = async (g: PreworkGroup) => {
+    setShowStartPick(false); setStartMenuOpen(false)
+    if (slides.length === 0 || isStarting) return
+    if (blockedByTest()) return
+    setStarting(true)
+    setSessionError(null)
+    try {
+      const userSlug = auth.currentUser?.email?.split('@')[0].toLowerCase().replace(/[^a-z0-9]/g, '-') ?? auth.currentUser?.uid
+      const cloudSlides = await toCloudinarySlides(isQuiz ? withLeaderboard(slides) : slides, userSlug)
+      setSlides(cloudSlides)
+      const { show, startSlide } = toShow(cloudSlides)
+      await updateSessionSlides(g.code, show, isQuiz)
+      const current = groupSessions[g.code]?.prework
+      const sp: SessionPrework = {
+        ...(current ?? { askNames: prework.askNames, closeMode: g.closeMode, closeAt: g.closeAt ?? null, groupName: g.name }),
+        slideIds: prework.slideIds, duringShow: prework.duringShow,
+      }
+      const surveyIds = show.filter(x => x.type === 'testblock' && isSurvey(x as TestHeaderSlide) && prework.slideIds.includes(x.id)).map(x => x.id)
+      await startGroupShow(g.code, sp, surveyIds)
+      await updateSessionState(g.code, startSlide, 'question')
+      navigate(`/present/${g.code}`, { state: { slides: show, deckTitle, sessionCode: g.code, startSlide, deckId: currentDeckId, isQuiz, quizAutoOff } })
+    } catch (err) {
+      console.error('Failed to start the group’s show:', err)
+      const msg = err instanceof Error ? err.message : 'Unknown error'
+      setSessionError(`Couldn't start the show: ${msg}`)
+      setTimeout(() => setSessionError(null), 8000)
+      setStarting(false)
+    }
+  }
+
+  /** The deck full screen as in a show: no session, no code, nothing saved. */
+  const startPreview = () => {
+    setStartMenuOpen(false)
+    if (slides.length === 0) return
+    const { show, startSlide } = toShow(isQuiz ? withLeaderboard(slides) : slides)
+    navigate('/present/preview', { state: { slides: show, deckTitle, startSlide, deckId: currentDeckId, isQuiz, quizAutoOff, preview: true, returnSessionCode: resumeCode } })
+  }
+
+  /** The pink button: carry on, ask which group, or start a new show. */
+  const startMain = () => {
+    if (resumeCode) return void resumeSession()
+    if (prework.groups.length) return setShowStartPick(true)
+    void startSession()
+  }
+
+  /** Deleting a question people already answered before the show asks first. */
+  const requestDeleteSlide = (id: string) => {
+    if ((perSlideAnswers[id] ?? 0) > 0) setDeleteAsk(id)
+    else deleteSlide(id)
+  }
+
+  const copyStripLink = async (code: string) => {
+    try { await navigator.clipboard.writeText(preworkLink(code)); setStripCopied(true); setTimeout(() => setStripCopied(false), 2000) } catch { /* ignore */ }
+  }
+
   // Resume an existing session — resumes from the currently selected slide.
   // Also resyncs the Firestore slides array so the audience always sees the
   // correct slide even if the deck was edited since the last session start.
@@ -1817,13 +2045,13 @@ export default function Create() {
           onDragEnd={handleDragEnd}
           onSelect={setSelectedId}
           onClose={() => setShowSorter(false)}
-          onDelete={deleteSlide}
+          onDelete={requestDeleteSlide}
           onDuplicate={duplicateSlide}
         />
       )}
 
       {/* ── Top bar ─────────────────────────────────────────────────── */}
-      <header className="relative flex h-14 shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-midnight-sky-900 px-5">
+      <header className="relative z-30 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-midnight-sky-900 px-4">
         {/* Shimmer — contained so dropdown menus aren't clipped */}
         <div className="pointer-events-none absolute inset-0 overflow-hidden">
           <motion.div
@@ -1835,180 +2063,90 @@ export default function Create() {
           />
         </div>
 
-        <div className="flex shrink-0 items-center gap-3">
-          <button
-            onClick={() => navigate('/decks')}
-            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-fresh-green px-3 py-1.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-fresh-green/85 active:scale-95"
-          >
-            My Decks
+        {/* Left: back, logo, undo / redo */}
+        <div className="flex shrink-0 items-center gap-1">
+          <button onClick={() => navigate('/decks')} className={BAR_TEXT}>
+            <ArrowLeft className="size-4" />My Decks
           </button>
-          <span className="h-4 w-px bg-white/15" />
+          <span className="mx-1.5 h-5 w-px bg-white/15" />
           <AlayaMark className="text-white" />
-          <span className="h-4 w-px bg-white/15" />
-          {/* Undo / Redo buttons */}
-          <div className="flex items-center gap-1">
-            <button
-              onClick={undoSlides}
-              disabled={!canUndo}
-              title="Undo (Ctrl+Z)"
-              className={cn(
-                'rounded-lg p-1.5 transition-all duration-150',
-                canUndo
-                  ? 'text-white/80 hover:bg-white/10 hover:text-white'
-                  : 'cursor-not-allowed text-white/40',
-              )}
-            >
-              <Undo2 className="size-4" />
-            </button>
-            <button
-              onClick={redoSlides}
-              disabled={!canRedo}
-              title="Redo (Ctrl+Shift+Z)"
-              className={cn(
-                'rounded-lg p-1.5 transition-all duration-150',
-                canRedo
-                  ? 'text-white/80 hover:bg-white/10 hover:text-white'
-                  : 'cursor-not-allowed text-white/40',
-              )}
-            >
-              <Redo2 className="size-4" />
-            </button>
-          </div>
-          <span className="h-4 w-px bg-white/15" />
-          {/* Quiz mode toggle — styled as a prominent button (matches Save / Export) */}
+          <span className="mx-1.5 h-5 w-px bg-white/15" />
+          <button onClick={undoSlides} disabled={!canUndo} title="Undo (Ctrl+Z)" aria-label="Undo" className={BAR_ICON}><Undo2 className="size-4" /></button>
+          <button onClick={redoSlides} disabled={!canRedo} title="Redo (Ctrl+Shift+Z)" aria-label="Redo" className={BAR_ICON}><Redo2 className="size-4" /></button>
+        </div>
+
+        {/* Middle: deck title and whether it's saved */}
+        <div className="flex min-w-0 flex-1 flex-col items-center leading-tight">
+          <input
+            value={deckTitle}
+            onChange={e => setDeckTitle(e.target.value)}
+            aria-label="Deck title"
+            className="w-full max-w-md border-b border-transparent bg-transparent px-2 text-center text-sm font-semibold text-white outline-none transition-colors placeholder:text-white/30 hover:border-white/20 focus:border-hot-pink"
+          />
+          <button
+            onClick={() => { if (!isSaving) void saveDeck() }}
+            title="Save now (Ctrl+S)"
+            className={cn('mt-0.5 flex items-center gap-1 text-[11px] transition', saveError ? 'text-red-300' : 'text-white/50 hover:text-white/80')}
+          >
+            {isSaving ? 'Saving…'
+              : saveError ? 'Not saved — click to try again'
+              : savedToast || lastSavedAt ? <><Check className="size-3 text-fresh-green" />{savedToast ? 'Saved' : `Saved ${savedAgo(lastSavedAt!)}`}</>
+              : 'Not saved yet'}
+          </button>
+        </div>
+
+        {/* Right: quiz, share, results, start */}
+        <div className="flex shrink-0 items-center gap-2">
           <motion.button
             onClick={() => (isQuiz ? turnQuizOff() : turnQuizOn(false))}
             whileTap={{ scale: 0.96 }}
+            role="switch"
+            aria-checked={isQuiz}
             title="Live quiz gives points for questions you show one at a time on the big screen. Self-paced tests don't need it — they're always scored."
-            className={cn(
-              'flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 py-1.5 text-sm font-medium transition-all duration-200',
-              isQuiz
-                ? 'border-golden-sun/50 bg-golden-sun/15 text-golden-sun shadow-[0_0_16px_-4px] shadow-golden-sun/50'
-                : 'border-white/20 bg-white/5 text-white/80 hover:border-white/40 hover:text-white',
-            )}
+            className={cn(BAR_BTN, isQuiz && 'border-golden-sun/45 text-golden-sun')}
           >
             <Trophy className="size-3.5" />
-            Live quiz {isQuiz ? 'On' : 'Off'}
-          </motion.button>
-        </div>
-
-        {/* Editable deck title — shrinks first so action buttons never wrap */}
-        <input
-          value={deckTitle}
-          onChange={e => setDeckTitle(e.target.value)}
-          className="min-w-0 flex-1 border-b border-transparent bg-transparent px-2 py-1 text-center text-sm font-semibold text-white outline-none transition-colors placeholder:text-white/30 hover:border-white/20 focus:border-hot-pink"
-        />
-
-        {/* Right-side controls — grouped so justify-between stays stable */}
-        <div className="flex shrink-0 items-center gap-2">
-
-          {/* Save / Export / Results buttons */}
-          <AnimatePresence>
-            {saveError && (
-              <motion.span
-                initial={{ opacity: 0, x: 8 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: 8 }}
-                className="rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-600"
-              >
-                {saveError}
-              </motion.span>
-            )}
-          </AnimatePresence>
-          <motion.button
-            onClick={() => saveDeck()}
-            disabled={slides.length === 0 || isSaving}
-            whileTap={slides.length > 0 ? { scale: 0.96 } : {}}
-            className={cn(
-              'flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 py-1.5 text-sm font-medium transition-all duration-200',
-              savedToast
-                ? 'border-fresh-green/40 bg-fresh-green/10 text-fresh-green'
-                : saveError
-                ? 'border-red-400/40 bg-red-500/10 text-red-400'
-                : slides.length > 0
-                ? 'border-white/20 bg-white/5 text-white/80 hover:border-white/40 hover:text-white'
-                : 'cursor-not-allowed border-white/10 text-white/30',
-            )}
-          >
-            {savedToast ? (
-              <><BookmarkCheck className="size-3.5" />Saved</>
-            ) : isSaving ? (
-              <LoadingDots color="pink" />
-            ) : (
-              <><Bookmark className="size-3.5" />Save</>
-            )}
+            Live quiz
+            <span className={cn('relative ml-0.5 h-[17px] w-[30px] rounded-full transition-colors', isQuiz ? 'bg-golden-sun' : 'bg-white/25')}>
+              <span className={cn('absolute top-[2px] size-[13px] rounded-full bg-white shadow transition-all', isQuiz ? 'left-[15px]' : 'left-[2px]')} />
+            </span>
           </motion.button>
 
-          {/* Share dropdown — Copy link + Export JSON */}
+          {/* Share: your audience (before the show) and colleagues */}
           <div ref={shareMenuRef} className="relative">
             <motion.button
               onClick={() => { if (slides.length > 0) setShareMenuOpen(v => !v) }}
               disabled={slides.length === 0 || shareState === 'loading'}
               whileTap={slides.length > 0 ? { scale: 0.96 } : {}}
-              title={slides.length === 0 ? 'Add slides first' : 'Share deck'}
-              className={cn(
-                'flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 py-1.5 text-sm font-medium transition-all duration-200',
-                shareState === 'copied'
-                  ? 'border-fresh-green/40 bg-fresh-green/10 text-fresh-green'
-                  : shareState === 'loading'
-                  ? 'border-white/20 bg-white/5 text-white/50'
-                  : slides.length > 0
-                  ? 'border-white/20 bg-white/5 text-white/80 hover:border-white/40 hover:text-white'
-                  : 'cursor-not-allowed border-white/10 text-white/30',
-              )}
+              title={slides.length === 0 ? 'Add slides first' : 'Share'}
+              className={cn(BAR_BTN, shareState === 'copied' && 'border-fresh-green/40 text-fresh-green')}
             >
-              {shareState === 'copied'  ? <Check  className="size-3.5" /> :
-               shareState === 'loading' ? <Share2 className="size-3.5 animate-pulse" /> :
-                                          <Share2 className="size-3.5" />}
+              {shareState === 'copied' ? <Check className="size-3.5" /> : <Share2 className={cn('size-3.5', shareState === 'loading' && 'animate-pulse')} />}
               {shareState === 'copied' ? 'Copied!' : shareState === 'loading' ? 'Saving…' : 'Share'}
-              <ChevronDown className={cn('size-3 transition-transform duration-200', shareMenuOpen && 'rotate-180')} />
+              <ChevronDown className={cn('size-3.5 opacity-70 transition-transform duration-200', shareMenuOpen && 'rotate-180')} />
             </motion.button>
-
             {shareMenuOpen && slides.length > 0 && (
-              <div className="absolute right-0 top-full z-50 mt-1 min-w-[160px] overflow-hidden rounded-xl border border-white/10 bg-midnight-sky-900 py-1 shadow-xl">
-                <button
-                  onClick={handleCopyLink}
-                  className="flex w-full items-center gap-2.5 px-3 py-2 text-sm text-white/80 transition-colors hover:bg-white/8 hover:text-white"
-                >
-                  <Link2 className="size-3.5" />
-                  Copy link
-                </button>
-                <button
-                  onClick={() => { setShareMenuOpen(false); downloadDeckJSON(deckTitle, slides) }}
-                  className="flex w-full items-center gap-2.5 px-3 py-2 text-sm text-white/80 transition-colors hover:bg-white/8 hover:text-white"
-                >
-                  <Upload className="size-3.5" />
-                  Download JSON
-                </button>
+              <div className="absolute right-0 top-full z-50 mt-2 w-80 rounded-xl border border-midnight-sky-100 bg-white p-1.5 shadow-2xl">
+                <p className="px-3 pb-1 pt-2 text-[10.5px] font-semibold uppercase tracking-wider text-midnight-sky-400">Your audience</p>
+                <BarMenuItem accent icon={<Link2 className="size-4" />} title="Share before the show" badge="New"
+                  sub="Send a link so people answer some questions early"
+                  onClick={() => { setShareMenuOpen(false); setShowShareBefore(true) }} />
+                <div className="mx-2 my-1.5 h-px bg-midnight-sky-100" />
+                <p className="px-3 pb-1 pt-1 text-[10.5px] font-semibold uppercase tracking-wider text-midnight-sky-400">Colleagues</p>
+                <BarMenuItem icon={<Copy className="size-4" />} title="Copy deck link" sub="A colleague gets their own copy of this deck" onClick={handleCopyLink} />
+                <BarMenuItem icon={<Download className="size-4" />} title="Download a backup" sub="Keep a copy of the deck file"
+                  onClick={() => { setShareMenuOpen(false); downloadDeckJSON(deckTitle, slides) }} />
+                <div className="mx-2 my-1.5 h-px bg-midnight-sky-100" />
+                <BarMenuItem icon={<Save className="size-4" />} title="Save now" sub="It also saves by itself" kbd="Ctrl S"
+                  onClick={() => { setShareMenuOpen(false); void saveDeck() }} />
               </div>
             )}
-
             {shareError && (
-              <div className="absolute right-0 top-full z-50 mt-1 rounded-xl border border-red-400/30 bg-red-900/80 px-3 py-2 text-xs text-red-200 shadow-lg whitespace-nowrap">
+              <div className="absolute right-0 top-full z-50 mt-2 whitespace-nowrap rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-600 shadow-lg">
                 {shareError}
               </div>
             )}
           </div>
-
-          {/* Live audience count — before Results, at the host's request */}
-          <AnimatePresence>
-            {resumeCode && viewerCount > 0 && (
-              <motion.div
-                initial={{ opacity: 0, scale: 0.85 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.85 }}
-                transition={{ duration: 0.2 }}
-                className="flex items-center gap-1.5 rounded-full bg-fresh-green/10 px-3 py-1.5 text-xs font-medium text-fresh-green"
-              >
-                <span className="relative flex size-2">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-fresh-green opacity-60" />
-                  <span className="relative inline-flex size-2 rounded-full bg-fresh-green" />
-                </span>
-                <Users className="size-3" />
-                {viewerCount} in room
-              </motion.div>
-            )}
-          </AnimatePresence>
 
           {(() => {
             // Enabled whenever the deck is saved (so its past sessions can be
@@ -2033,10 +2171,10 @@ export default function Create() {
                     : 'View saved poll results'
                 }
                 className={cn(
-                  'flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 py-1.5 text-sm transition-all duration-200',
+                  'flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-sm transition-all duration-200',
                   canViewResults && !isSaving
-                    ? 'border-transparent bg-gradient-to-r from-golden-sun to-[#ff9f1a] font-semibold text-midnight-sky-900 shadow-[0_0_18px_-6px] shadow-golden-sun/70 hover:brightness-105'
-                    : 'cursor-not-allowed border-white/10 font-medium text-white/30',
+                    ? 'bg-golden-sun font-semibold text-midnight-sky-900 hover:brightness-105'
+                    : 'cursor-not-allowed border border-white/10 font-medium text-white/30',
                 )}
               >
                 <BarChart2 className="size-3.5" />
@@ -2045,62 +2183,156 @@ export default function Create() {
             )
           })()}
 
-          {/* Session error toast */}
-          <AnimatePresence>
-            {sessionError && (
-              <motion.div
-                initial={{ opacity: 0, y: -8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                className="max-w-md rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-600 shadow-sm"
-              >
-                {sessionError}
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* Separator before session controls */}
-          {resumeCode && <span className="h-4 w-px bg-white/15" />}
-
-
-          {/* Start / Resume session */}
-          {resumeCode && slides.length > 0 ? (
-            <>
-              <motion.button
-                onClick={resumeSession}
-                whileTap={!isStarting ? { scale: 0.96 } : {}}
-                disabled={isStarting}
-                className="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-hot-pink px-3 py-1.5 text-sm font-medium text-white shadow-[0_0_20px_-4px] shadow-hot-pink/50 transition-all hover:shadow-[0_0_28px_-2px] hover:shadow-hot-pink/70 disabled:opacity-60"
-              >
-                {isStarting ? <LoadingDots /> : <><Play className="size-3.5 fill-white" />Resume</>}
-              </motion.button>
-              <motion.button
-                onClick={startSession}
-                whileTap={!isStarting ? { scale: 0.96 } : {}}
-                disabled={isStarting}
-                className="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-sky-blue px-3 py-1.5 text-sm font-semibold text-white shadow-[0_0_16px_-4px] shadow-sky-blue/50 transition-all hover:scale-[1.02] hover:shadow-[0_0_24px_-2px] hover:shadow-sky-blue/70 disabled:opacity-60"
-              >
-                New Show
-              </motion.button>
-            </>
-          ) : (
+          {/* Start Show, with a menu for the other ways to start */}
+          <div ref={startMenuRef} className="relative flex shrink-0">
             <motion.button
-              onClick={startSession}
+              onClick={startMain}
               whileTap={slides.length > 0 && !isStarting ? { scale: 0.96 } : {}}
               disabled={slides.length === 0 || isStarting}
               className={cn(
-                'flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-3 py-1.5 text-sm font-medium text-white transition-all duration-200',
-                slides.length > 0 && !isStarting
-                  ? 'bg-hot-pink shadow-[0_0_20px_-4px] shadow-hot-pink/50 hover:shadow-[0_0_28px_-2px] hover:shadow-hot-pink/70'
-                  : 'cursor-not-allowed bg-white/10 text-white/30',
+                'flex h-8 items-center gap-1.5 whitespace-nowrap rounded-l-lg px-3 text-sm font-semibold text-white transition-all',
+                slides.length > 0 && !isStarting ? 'bg-hot-pink shadow-[0_0_18px_-6px] shadow-hot-pink/70 hover:bg-hot-pink/90' : 'cursor-not-allowed bg-white/10 text-white/30',
               )}
             >
-              {isStarting ? <LoadingDots /> : <><Play className="size-3.5 fill-white" />Start Show</>}
+              {isStarting ? <LoadingDots /> : <><Play className="size-3.5 fill-white" />{resumeCode ? 'Resume' : 'Start Show'}</>}
             </motion.button>
-          )}
-
+            <button
+              onClick={() => setStartMenuOpen(v => !v)}
+              disabled={slides.length === 0 || isStarting}
+              aria-label="More ways to start"
+              className={cn('flex h-8 w-8 items-center justify-center rounded-r-lg border-l text-white transition',
+                slides.length > 0 && !isStarting ? 'border-white/30 bg-hot-pink hover:bg-hot-pink/90' : 'cursor-not-allowed border-white/10 bg-white/10 text-white/30')}
+            >
+              <ChevronDown className={cn('size-4 transition-transform', startMenuOpen && 'rotate-180')} />
+            </button>
+            {startMenuOpen && (
+              <div className="absolute right-0 top-full z-50 mt-2 w-80 rounded-xl border border-midnight-sky-100 bg-white p-1.5 shadow-2xl">
+                {resumeCode && (
+                  <BarMenuItem accent icon={<Play className="size-4" />} title={`Resume ${resumeCode}`} sub="Carry on with the session you just left"
+                    onClick={() => { setStartMenuOpen(false); void resumeSession() }} />
+                )}
+                {prework.groups.filter(g => g.code !== resumeCode).map(g => {
+                  const n = groupCounts[g.code]?.people ?? 0
+                  return (
+                    <BarMenuItem key={g.id} accent icon={<Play className="size-4" />} title={`Carry on with ${g.name}`}
+                      sub={`Code ${g.code} · ${n} ${n === 1 ? 'answer' : 'answers'} from before the show`}
+                      onClick={() => void startGroup(g)} />
+                  )
+                })}
+                <BarMenuItem icon={<Eye className="size-4" />} title="Preview the slides" badge="New"
+                  sub="Full screen as in a show. No audience, nothing saved, your links aren't touched"
+                  onClick={startPreview} />
+                <div className="mx-2 my-1.5 h-px bg-midnight-sky-100" />
+                <BarMenuItem icon={<Plus className="size-4" />} title="New show with a new code"
+                  sub="A fresh session, e.g. this deck for a different group"
+                  onClick={() => { setStartMenuOpen(false); void startSession() }} />
+              </div>
+            )}
+          </div>
         </div>
       </header>
+
+      {/* ── Status strip: answers collected before the show, people in the room ── */}
+      {(prework.groups.length > 0 || (resumeCode && viewerCount > 0)) && (
+        <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-fresh-green/30 bg-[#effbf2] px-4 py-1.5 text-[12.5px] text-[#0b5d27]">
+          {prework.groups.length === 1 && (() => {
+            const g = prework.groups[0]
+            const sess = groupSessions[g.code]
+            const open = preworkOpen(sess)
+            const state = open ? 'Open before the show' : sess?.status === 'active' ? 'Session running' : sess?.status === 'ended' ? 'Session ended' : 'Closed before the show'
+            const n = groupCounts[g.code]?.people ?? 0
+            return (
+              <span className="flex min-w-0 items-center gap-2">
+                <span className={cn('size-2 shrink-0 rounded-full', open ? 'bg-fresh-green shadow-[0_0_0_3px] shadow-fresh-green/25' : 'bg-midnight-sky-300')} />
+                <span className="truncate"><b>{state}</b> · {g.name} · {n} {n === 1 ? 'person has' : 'people have'} answered{open ? ` · ${closeSummary(g)}` : ''} · join code <b className="tracking-wider">{g.code}</b></span>
+              </span>
+            )
+          })()}
+          {prework.groups.length > 1 && (() => {
+            const openN = prework.groups.filter(g => preworkOpen(groupSessions[g.code])).length
+            return (
+              <span className="flex items-center gap-2">
+                <span className={cn('size-2 shrink-0 rounded-full', openN ? 'bg-fresh-green shadow-[0_0_0_3px] shadow-fresh-green/25' : 'bg-midnight-sky-300')} />
+                <span><b>Before the show</b> · {prework.groups.length} groups, {openN} open · {preworkPeople} {preworkPeople === 1 ? 'person has' : 'people have'} answered</span>
+              </span>
+            )
+          })()}
+          {resumeCode && viewerCount > 0 && (
+            <span className="flex items-center gap-1.5">
+              <Users className="size-3.5" /> Session <b className="tracking-wider">{resumeCode}</b> · {viewerCount} in room
+            </span>
+          )}
+          {prework.groups.length > 0 && (
+            <span className="ml-auto flex gap-2">
+              {prework.groups.length === 1 && preworkOpen(groupSessions[prework.groups[0].code]) && (
+                <button onClick={() => void copyStripLink(prework.groups[0].code)} className={STRIP_BTN}>
+                  {stripCopied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}{stripCopied ? 'Copied' : 'Copy link'}
+                </button>
+              )}
+              <button onClick={() => setShowShareBefore(true)} className={STRIP_BTN}><SlidersHorizontal className="size-3.5" />Manage</button>
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Problems saving or starting */}
+      <AnimatePresence>
+        {(saveError || sessionError) && (
+          <motion.div
+            initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}
+            className="fixed right-4 top-16 z-50 max-w-md rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-medium text-red-600 shadow-lg"
+          >
+            {sessionError ?? saveError}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Share before the show, and "who are you presenting to?" */}
+      <AnimatePresence>
+        {showShareBefore && (
+          <ShareBeforeShowDialog
+            deckTitle={deckTitle}
+            slides={slides}
+            isQuiz={isQuiz}
+            prework={prework}
+            sessions={groupSessions}
+            counts={groupCounts}
+            blocked={preworkBlocked}
+            onSettings={preworkSettings}
+            onAddGroup={addPreworkGroup}
+            onUpdateGroup={updatePreworkGroup}
+            onCloseGroup={closePreworkGroup}
+            onRemoveGroup={removePreworkGroup}
+            onClose={() => setShowShareBefore(false)}
+          />
+        )}
+        {showStartPick && (
+          <StartPickDialog
+            groups={prework.groups}
+            sessions={groupSessions}
+            counts={groupCounts}
+            onStart={g => { setShowStartPick(false); if (g) void startGroup(g); else void startSession() }}
+            onClose={() => setShowStartPick(false)}
+          />
+        )}
+        {deleteAsk && (
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-midnight-sky-900/50 px-4 backdrop-blur-sm" onClick={() => setDeleteAsk(null)}>
+            <motion.div initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.96 }}
+              onClick={e => e.stopPropagation()} role="dialog" aria-modal="true"
+              className="w-full max-w-md rounded-2xl border border-midnight-sky-100 bg-white p-6 shadow-2xl">
+              <h3 className="text-lg font-semibold text-midnight-sky-900">Delete this question?</h3>
+              <p className="mt-1 text-sm text-midnight-sky-500">
+                {perSlideAnswers[deleteAsk]} {perSlideAnswers[deleteAsk] === 1 ? 'person' : 'people'} answered it before the show. Their answers won’t show on the slides any more.
+              </p>
+              <div className="mt-5 flex justify-end gap-2">
+                <button autoFocus onClick={() => setDeleteAsk(null)} className="rounded-xl border border-midnight-sky-200 px-4 py-2 text-sm font-medium text-midnight-sky-700 hover:bg-midnight-sky-50">Cancel</button>
+                <button onClick={() => { deleteSlide(deleteAsk); setDeleteAsk(null) }} className="rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700">Delete</button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* ── Auto-split toast ─────────────────────────────────────────── */}
       <AnimatePresence>
@@ -2337,7 +2569,7 @@ export default function Create() {
           isImporting={isImporting}
           addMenuAfter={addMenuAfter}
           onSelect={setSelectedId}
-          onDelete={deleteSlide}
+          onDelete={requestDeleteSlide}
           onDuplicate={duplicateSlide}
           onDragEnd={handleDragEnd}
           onImport={importFile}
@@ -2357,6 +2589,12 @@ export default function Create() {
 
         {/* Right: editor */}
         <div className="scrollbar-panel flex flex-1 flex-col overflow-auto" style={{ background: '#f8f7f5' }}>
+          {selectedSlide && (perSlideAnswers[selectedSlide.id] ?? 0) > 0 && (
+            <div className="mx-5 mt-4 flex items-start gap-2.5 rounded-xl border border-golden-sun/50 bg-golden-sun/10 px-4 py-2.5 text-sm text-midnight-sky-800">
+              <Clock className="mt-0.5 size-4 shrink-0 text-[#a07800]" />
+              <span><b>{perSlideAnswers[selectedSlide.id]} {perSlideAnswers[selectedSlide.id] === 1 ? 'person has' : 'people have'} already answered this</b> before the show. Changing the options can mix up the results.</span>
+            </div>
+          )}
           {selectedSlide && (selectedSlide.type === 'testblock' || selectedSlide.type === 'testend') ? (() => {
             const header = (selectedSlide.type === 'testend'
               ? slides.find(s => s.id === (selectedSlide as TestEndSlide).blockId)
@@ -2374,7 +2612,7 @@ export default function Create() {
               onAddQuestion: addTestQuestion,
               onImportCsv: (headerId: string) => setCsvModal({ dest: blockKind(header), headerId }),
               onMoveIn: moveIntoTest,
-              onDelete: deleteSlide,
+              onDelete: requestDeleteSlide,
             }
             return blockKind(header) === 'survey' ? <SurveyBlockEditor key={header?.id} {...props} /> : <TestBlockEditor {...props} />
           })() : selectedSlide ? (
@@ -2392,6 +2630,45 @@ export default function Create() {
         </div>
       </div>
     </div>
+  )
+}
+
+/* ── Top bar pieces ─────────────────────────────────────────────────────── */
+
+const BAR_BTN  = 'flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/15 bg-white/[0.04] px-3 text-sm font-medium text-white/85 transition hover:border-white/30 hover:bg-white/[0.08] hover:text-white disabled:cursor-not-allowed disabled:opacity-40'
+const BAR_TEXT = 'flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-sm font-medium text-white/80 transition hover:bg-white/10 hover:text-white'
+const BAR_ICON = 'flex size-8 items-center justify-center rounded-lg text-white/75 transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:text-white/25 disabled:hover:bg-transparent'
+const STRIP_BTN = 'flex h-7 items-center gap-1.5 rounded-lg border border-[#0b5d27]/25 bg-white px-2.5 text-xs font-semibold text-[#0b5d27] transition hover:bg-[#f6fdf8]'
+
+/** "just now", "5 minutes ago", "at 3:45 pm", "on 25 Nov" */
+function savedAgo(ms: number): string {
+  const mins = Math.floor((Date.now() - ms) / 60000)
+  if (mins < 1) return 'just now'
+  if (mins < 60) return `${mins} minute${mins === 1 ? '' : 's'} ago`
+  const d = new Date(ms)
+  if (d.toDateString() === new Date().toDateString()) return `at ${d.toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' }).replace(/\s?([ap])\.?m\.?/i, ' $1m').toLowerCase()}`
+  return `on ${d.toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}`
+}
+
+/** One option in the Share or Start Show menu: icon, name, one-line description. */
+function BarMenuItem({ icon, title, sub, badge, kbd, accent = false, onClick }: {
+  icon: ReactNode; title: string; sub: string; badge?: string; kbd?: string; accent?: boolean; onClick: () => void
+}) {
+  return (
+    <button onClick={onClick} className="flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left transition hover:bg-midnight-sky-50">
+      <span className={cn('flex size-8 shrink-0 items-center justify-center rounded-lg border',
+        accent ? 'border-hot-pink/25 bg-hot-pink/[0.06] text-hot-pink' : 'border-midnight-sky-100 bg-white text-midnight-sky-700')}>
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-1.5 text-sm font-semibold text-midnight-sky-900">
+          {title}
+          {badge && <span className="rounded border border-hot-pink/35 px-1 text-[9.5px] font-semibold leading-4 text-hot-pink">{badge}</span>}
+        </span>
+        <span className="block text-xs leading-snug text-midnight-sky-500">{sub}</span>
+      </span>
+      {kbd && <span className="mt-1 shrink-0 rounded border border-midnight-sky-100 px-1.5 text-[10.5px] text-midnight-sky-400">{kbd}</span>}
+    </button>
   )
 }
 

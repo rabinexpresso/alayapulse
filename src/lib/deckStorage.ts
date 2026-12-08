@@ -150,6 +150,8 @@ export interface DeckResults {
   responsesSplit?: boolean
   /** Self-paced test blocks run in this session. */
   tests?:         TestResult[]
+  /** Answers sent before the show so far; the session itself hasn't run yet. */
+  preworkOnly?:   boolean
 }
 
 /**
@@ -425,6 +427,11 @@ export async function cloudDeleteDeck(id: string): Promise<void> {
     await Promise.all(resultsSnap.docs.map(d => deleteResultsTree(user.uid, id, d.id)))
   } catch (e) {
     console.error('[alaya-pulse] cloudDeleteDeck: failed to clear results subcollection', e)
+  }
+  try {
+    await deleteDoc(doc(db, 'users', user.uid, 'decks', id, 'meta', 'prework'))
+  } catch (e) {
+    console.error('[alaya-pulse] cloudDeleteDeck: failed to clear before-the-show groups', e)
   }
   await deleteDoc(doc(decksRef(user.uid), id))
 }

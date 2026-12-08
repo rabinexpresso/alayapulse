@@ -1,12 +1,14 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { useParams, useSearchParams, useNavigate, Link } from 'react-router-dom'
+import { useParams, useSearchParams, useNavigate, Link, Navigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Check, Send, LogOut, Clock, ClipboardList } from 'lucide-react'
 import { cn, optionLabel, useAutoGrow } from '@/lib/utils'
+import { containsProfanity } from '@/lib/profanity'
 import { Confetti, CountUp } from '@/components/Celebration'
 import { TestRunner } from '@/components/TestRunner'
 import { SurveyRunner } from '@/components/SurveyRunner'
 import { isSurvey, surveyOpen, surveyPath, type StoredTestBlockSlide } from '@/lib/selfPacedTest'
+import { preworkAnswered } from '@/lib/prework'
 import {
   subscribeToSession, submitResponse, joinAsViewer, sendReaction, getViewerId,
   type Session, type QType, type ReactionType,
@@ -256,6 +258,9 @@ export default function Vote() {
     .map(x => x as StoredTestBlockSlide)
     .filter(b => surveyOpen(session.surveys?.[b.id], b) && !surveyAnswered(sessionCode!, b.id))
   const onlySurvey = session.slides.filter(x => x.type === 'testblock' && isSurvey(x as StoredTestBlockSlide)).length === 1
+
+  // Questions sent before the show: answered on the before-the-show page
+  if (session.status === 'prework') return <Navigate to={`/p/${session.code}`} replace />
 
   if (session.status === 'ended') {
     return <WrapState session={session} attendeeName={attendeeName} surveyHref={openSurveys[0] ? surveyPath(sessionCode!, openSurveys[0].id, onlySurvey) : undefined} />
@@ -559,7 +564,11 @@ export default function Vote() {
       </AnimatePresence>
 
       {/* A survey is still open but the show has moved on */}
-      {!surveyView && !answeringLate && openSurveys.filter(b => b.id !== liveSlideId).slice(0, 1).map(b => (
+      {!surveyView && !answeringLate && openSurveys
+        // A survey from the pre-work is open from the start of the show; like
+        // any survey, it's only offered here once the show has reached it
+        .filter(b => b.id !== liveSlideId && (!session.prework?.slideIds.includes(b.id) || session.slides.findIndex(x => x.id === b.id) < session.currentSlide))
+        .slice(0, 1).map(b => (
         <button
           key={b.id}
           onClick={() => setSurveyView(b.id)}
@@ -656,6 +665,10 @@ export default function Vote() {
               <LeaderboardPhoneState ranks={session.quizRanks} slideId={slideId} personId={personId} />
             ) : isWaiting ? (
               <WaitingState sessionCode={sessionCode} />
+            ) : session.prework?.slideIds.includes(slideId) && !answeringLate && preworkAnswered(sessionCode!, slideId) ? (
+              <PreworkDoneState title="You answered this before the show" body="Your answers are on the big screen with everyone else’s." />
+            ) : session.prework?.slideIds.includes(slideId) && session.prework.duringShow === 'closed' ? (
+              <PreworkDoneState locked title="Answers closed before the session" body="Have a look at the big screen to see what everyone said." />
             ) : alreadySubmitted && session.isQuiz && lastQuizResult && lastQuizResult.slideId === slideId ? (
               <QuizFeedbackState result={lastQuizResult} totalScore={quizScore} />
             ) : timerExpired && !answeringLate ? (
@@ -825,6 +838,20 @@ export default function Vote() {
         </div>
       </div>
     </main>
+  )
+}
+
+/** A question sent before the show: answered already, or closed for the room. */
+function PreworkDoneState({ title, body, locked = false }: { title: string; body: string; locked?: boolean }) {
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center px-4 text-center">
+      <motion.div initial={{ scale: 0.7, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: 'spring', stiffness: 300, damping: 20 }}
+        className={cn('flex size-16 items-center justify-center rounded-full', locked ? 'bg-midnight-sky-50' : 'bg-fresh-green/15')}>
+        {locked ? <Clock className="size-7 text-midnight-sky-500" /> : <Check className="size-8 text-fresh-green" strokeWidth={2.5} />}
+      </motion.div>
+      <h2 className="mt-5 text-xl font-bold text-midnight-sky-900">{title}</h2>
+      <p className="mt-2 max-w-xs text-sm leading-relaxed text-midnight-sky-500">{body}</p>
+    </div>
   )
 }
 
@@ -1189,38 +1216,6 @@ function MCQQuestion({
    2. Word Cloud — type a word and submit
    ───────────────────────────────────────────────────────────────────────── */
 
-/* Profanity guard — blocks inappropriate words from appearing in the cloud.
-   Checked per word (split on whitespace) so phrases are also caught. */
-const BLOCKED_WORDS = new Set([
-  // F-word family
-  'fuck','fucking','fucked','fucker','fucks','motherfuck','motherfucker','motherfucking',
-  // S-word family
-  'shit','shitting','shits','bullshit',
-  // B-word
-  'bitch','bitches','bitching',
-  // Body parts / sexual
-  'ass','asshole','arsehole','arse',
-  'anal','anus',
-  'dick','dickhead','dicks',
-  'cock','cocks','cocksucker',
-  'cunt','cunts',
-  'penis','penises','vagina','vulva',
-  'pussy','pussies',
-  'boob','boobs','tit','tits','titties',
-  'balls','ballsack','nutsack','testicle','testicles',
-  'nipple','nipples',
-  'sex','sexy','sexual','rape','raping','rapist','molest','molestation',
-  'porn','porno','pornography','masturbate','masturbation','jizz','cum','cumshot',
-  'whore','slut','hoe','hooker','prostitute',
-  'dildo','vibrator',
-  // Slurs
-  'nigger','nigga','faggot','fag','dyke','chink','spic','kike','retard','retarded',
-  // Other profanity
-  'bastard','piss','prick','wanker','wank','tosser','twat','pedo','pedophile',
-])
-function containsProfanity(text: string): boolean {
-  return text.toLowerCase().split(/\s+/).some(w => BLOCKED_WORDS.has(w.replace(/[^a-z]/g, '')))
-}
 
 function WordCloudQuestion({
   submitting, onSubmit, submissionsUsed, maxSubmissions, submittedWords, initial, onDraft,

@@ -153,6 +153,12 @@ export default function Join() {
         setErrorMsg("Session not found. Double-check the code on the presenter's screen.")
         return
       }
+      if (session.status === 'prework') {
+        // Questions sent before the show: answer them on the before-the-show page
+        setStatus('idle')
+        navigate(`/p/${session.code}`)
+        return
+      }
       if (session.status === 'ended') {
         // The show is over, but a survey that's still open keeps taking answers
         const surveys = session.slides.filter(s => s.type === 'testblock' && isSurvey(s as StoredTestBlockSlide)) as StoredTestBlockSlide[]

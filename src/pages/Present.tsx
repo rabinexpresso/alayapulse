@@ -13,8 +13,9 @@ import { themeFill } from '@/lib/gradients'
 import { aggregateRanking, rankingOrder, rankingPlaces, topChoiceText, type RankingResult } from '@/lib/ranking'
 import { Confetti, Fireworks, CountUp } from '@/components/Celebration'
 import { TestBlockView, type TestNav, type LeaderboardEntry } from '@/components/TestBlockShow'
+import { buildResultsSnapshot } from '@/lib/resultsSnapshot'
 import { SurveyBlockView } from '@/components/SurveyBlockShow'
-import { rankTest, qTypeOf, hasAnswer, isSurvey, surveyParticipants, type TestBlockShowSlide, type TestQuestion, type TestState, type TestAnswerDoc } from '@/lib/selfPacedTest'
+import { qTypeOf, hasAnswer, isSurvey, type TestBlockShowSlide, type TestQuestion, type TestAnswerDoc } from '@/lib/selfPacedTest'
 import {
   updateSessionState, endSession, subscribeToSlideResponses, subscribeToViewerCount, subscribeToViewers,
   fetchAllSessionResponses, getSessionByCode, publishQuizRanks, startTimer, clearTimer, resetSlideAndTimer, updateQuestionMeta,
@@ -30,9 +31,7 @@ const REACTION_CONFIG: { type: ReactionType; emoji: string }[] = [
   { type: 'wow',      emoji: '😮'  },
   { type: 'thinking', emoji: '🤔'  },
 ]
-import type {
-  DeckResults, ResultQuestion, ResultQuestionType, ResultResponse,
-} from '@/lib/deckStorage'
+import type { DeckResults } from '@/lib/deckStorage'
 
 /* ─────────────────────────────────────────────────────────────────────────
    Presenter full-screen slideshow mode.
@@ -288,7 +287,10 @@ export default function Present() {
   const stateSlides: AnySlide[] | undefined = locationState.slides
   const stateDeckTitle: string | undefined  = locationState.deckTitle
   const stateDeckId: string | undefined     = locationState.deckId
-  const isRealSession = !!stateSlides
+  // Preview: the deck full screen as in a show, with no session behind it —
+  // no join code, no audience, nothing saved
+  const isPreview     = !!stateSlides && !!locationState.preview
+  const isRealSession = !!stateSlides && !isPreview
   const isQuiz: boolean = locationState.isQuiz ?? false
   const deck          = stateSlides ?? DEMO_DECK
   // Honour the slide selected in the editor when session starts
@@ -567,13 +569,13 @@ export default function Present() {
           setHasStarted(true)
           setShowingWaitingRoom(false)
         } else if (e.key === 'Escape') {
-          setShowExitConfirm(true)
+          if (isPreview) leavePreviewRef.current(); else setShowExitConfirm(true)
         }
         return
       }
       if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === ' ') { e.preventDefault(); goNext() }
       else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp')                { e.preventDefault(); goPrev() }
-      else if (e.key === 'Escape')                                           { setShowExitConfirm(true) }
+      else if (e.key === 'Escape')                                           { if (isPreview) leavePreviewRef.current(); else setShowExitConfirm(true) }
       else if (e.key === 'i' || e.key === 'I')                               { setShowHUD(h => !h) }
     }
     window.addEventListener('keydown', h)
@@ -589,6 +591,19 @@ export default function Present() {
     }).catch(() => { /* the box just starts empty */ })
     return () => { cancelled = true }
   }, [showExitConfirm, isRealSession, code])
+
+  // Leave a preview: straight back to the editor, as it was
+  const leavePreview = () => navigate('/create', { state: {
+    slides: stateSlides,
+    deckTitle: stateDeckTitle,
+    sessionCode: locationState.returnSessionCode,
+    deckId: stateDeckId,
+    selectedSlideId: slideRef.current?.id ?? deck[current]?.id,
+    isQuiz,
+    quizAutoOff: locationState.quizAutoOff,
+  } })
+  const leavePreviewRef = useRef(leavePreview)
+  leavePreviewRef.current = leavePreview
 
   // End the show: save its results and go back to the editor
   const endShow = async () => {
@@ -641,16 +656,18 @@ export default function Present() {
   const canGoPrev = current > 0 || (isQuestion && phase === 'results') || (current === 0 && isRealSession && !showingWaitingRoom)
   const canGoNext     = !(current === deck.length - 1 && (!isQuestion || phase === 'results'))
   const responseCount = responses.length
+  // People whose answers to this question came through the before-the-show link
+  const preworkCount  = new Set(responses.filter(r => r.prework).map(r => r.respondentId ?? '')).size
 
   // ── Compute aggregated results (real or demo fallback) ─────────────────
   const qSlide     = isQuestion ? (slide as QSlide) : null
   const optCount   = qSlide?.options.length ?? 0
-  const mcqVotes   = isRealSession ? aggregateMCQ(responses, optCount)                   : DEMO_MCQ_VOTES
-  const cloudWords = isRealSession ? aggregateCloud(responses)                            : DEMO_CLOUD_WORDS
-  const openAns    = isRealSession ? aggregateOpen(responses)                             : DEMO_OPEN_ANSWERS
+  const mcqVotes   = stateSlides ? aggregateMCQ(responses, optCount)                   : DEMO_MCQ_VOTES
+  const cloudWords = stateSlides ? aggregateCloud(responses)                            : DEMO_CLOUD_WORDS
+  const openAns    = stateSlides ? aggregateOpen(responses)                             : DEMO_OPEN_ANSWERS
   const ratingMax  = (qSlide?.ratingMax === 10 ? 10 : 5)
-  const ratingAvgs = isRealSession ? aggregateRating(responses, optCount)                            : DEMO_RATING_AVGS
-  const ratingDist = isRealSession ? aggregateRatingDistribution(responses, optCount, ratingMax)     : DEMO_RATING_DIST
+  const ratingAvgs = stateSlides ? aggregateRating(responses, optCount)                            : DEMO_RATING_AVGS
+  const ratingDist = stateSlides ? aggregateRatingDistribution(responses, optCount, ratingMax)     : DEMO_RATING_DIST
   const rankingRes = aggregateRanking(isRealSession ? responses.map(r => r.value) : [], optCount)
 
   // ── Persistent HTML iframe groups ─────────────────────────────────────
@@ -728,7 +745,9 @@ export default function Present() {
             transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
             className="h-full w-full"
           >
-            {slide.type === 'testblock' && isSurvey(slide as TestBlockShowSlide) ? (
+            {slide.type === 'testblock' && isPreview ? (
+              <PreviewBlockCard slide={slide as TestBlockShowSlide} />
+            ) : slide.type === 'testblock' && isSurvey(slide as TestBlockShowSlide) ? (
               <SurveyBlockView
                 slide={slide as TestBlockShowSlide}
                 code={code}
@@ -835,6 +854,11 @@ export default function Present() {
           >
             <div className="pointer-events-auto flex items-center gap-3 px-4">
 
+              {isPreview ? (
+                <span className="flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white">
+                  <Eye className="size-3.5" /> Preview · nobody can join, nothing is saved · Esc to go back
+                </span>
+              ) : <>
               {/* QR thumbnail — tap to enlarge */}
               <button
                 onClick={() => setShowQRModal(true)}
@@ -860,6 +884,7 @@ export default function Present() {
 
               {/* Join URL — large + white so late joiners can see it without asking */}
               <span className="text-sm font-semibold text-white">{window.location.host}/join</span>
+              </>}
 
               {/* Scoring indicators — lets the presenter confirm scoring is on */}
               {isQuiz && (
@@ -912,6 +937,11 @@ export default function Present() {
                     </motion.span>
                     <span>responses</span>
                   </div>
+                  {preworkCount > 0 && (
+                    <span className="rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white/75">
+                      {preworkCount} from before the show
+                    </span>
+                  )}
                 </>
               )}
 
@@ -940,7 +970,10 @@ export default function Present() {
                           className="absolute bottom-full right-0 mb-2 w-44 overflow-hidden rounded-xl border border-white/15 bg-midnight-sky-800 p-3 shadow-xl"
                         >
                           <p className="mb-1 text-xs font-semibold text-white/80">Reset all votes?</p>
-                          <p className="mb-3 text-[11px] leading-relaxed text-white/40">Audience can vote again from scratch.</p>
+                          <p className="mb-3 text-[11px] leading-relaxed text-white/40">
+                            Audience can vote again from scratch.
+                            {preworkCount > 0 && <span className="mt-1 block font-semibold text-golden-sun/90">This also clears the {preworkCount} {preworkCount === 1 ? 'answer' : 'answers'} from before the show.</span>}
+                          </p>
                           <div className="flex gap-2">
                             <button
                               onClick={() => setShowResetConfirm(false)}
@@ -1046,7 +1079,7 @@ export default function Present() {
 
               {/* Exit */}
               <button
-                onClick={() => setShowExitConfirm(true)}
+                onClick={() => (isPreview ? leavePreview() : setShowExitConfirm(true))}
                 className="rounded-lg p-1.5 text-white/40 transition hover:bg-white/10 hover:text-white"
                 title="Exit (Esc)"
               >
@@ -3959,109 +3992,6 @@ function useCountUp(target: number, duration = 900) {
 }
 
 /* ─────────────────────────────────────────────────────────────────────────
-   buildResultsSnapshot — turns the deck + raw response docs into a clean
-   DeckResults snapshot suitable for storage on the deck. Only question
-   slides are included; non-question slides are skipped.
-   ───────────────────────────────────────────────────────────────────────── */
-
-function buildResultsSnapshot(
-  deck: AnySlide[],
-  responses: FirestoreResponse[],
-  sessionCode: string,
-  startedAt: number,
-  peakAudience: number,
-  testStates?: Record<string, TestState>,
-): DeckResults {
-  const QTYPES = new Set<string>(['mcq', 'wordcloud', 'openended', 'rating', 'ranking'])
-  // Group responses by slideId for fast lookup
-  const byId = new Map<string, FirestoreResponse[]>()
-  for (const r of responses) {
-    const arr = byId.get(r.slideId) ?? []
-    arr.push(r)
-    byId.set(r.slideId, arr)
-  }
-  const questions: ResultQuestion[] = []
-  for (const s of deck) {
-    if (!QTYPES.has(s.type)) continue
-    const q     = s as QSlide
-    const raws  = byId.get(q.id) ?? []
-    // Sort responses chronologically (oldest → newest)
-    const responsesForSlide: ResultResponse[] = raws
-      .map(r => ({
-        name:  (r.respondentName && r.respondentName.trim()) || 'Anonymous',
-        value: String(r.value ?? ''),
-        // Firestore Timestamp → unix ms (handles plain objects too)
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        time:  ((r.submittedAt as any)?.toMillis?.() ?? Date.now()) as number,
-        // Quiz mode: preserve the score breakdown so the Leaderboard export
-        // matches the live on-screen scores. Conditionally spread — Firestore
-        // rejects `undefined`, and non-quiz responses have no points.
-        ...(r.quizPoints ? { quizPoints: r.quizPoints } : {}),
-        ...(r.respondentId ? { id: r.respondentId } : {}),
-      }))
-      .sort((a, b) => a.time - b.time)
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const qany = q as any
-    const leftLabels  = Array.isArray(qany.leftLabels)  ? qany.leftLabels  : (qany.leftLabel  ? (q.options ?? []).map(() => qany.leftLabel)  : undefined)
-    const rightLabels = Array.isArray(qany.rightLabels) ? qany.rightLabels : (qany.rightLabel ? (q.options ?? []).map(() => qany.rightLabel) : undefined)
-    // Firestore rejects any document containing `undefined` field values, so
-    // we conditionally spread only the optional fields that have a real value.
-    questions.push({
-      slideId:       q.id,
-      question:      q.question ?? '',
-      type:          q.type as ResultQuestionType,
-      options:       q.options ?? [],
-      responses:     responsesForSlide,
-      responseCount: responsesForSlide.length,
-      ...(qany.ratingMax ? { ratingMax: qany.ratingMax } : {}),
-      ...(leftLabels  ? { leftLabels  } : {}),
-      ...(rightLabels ? { rightLabels } : {}),
-      ...(q.vizType   ? { vizType: q.vizType } : {}),
-      ...(q.type === 'mcq' && q.correctAnswers?.length ? { correctAnswers: q.correctAnswers } : {}),
-    })
-  }
-  // Self-paced tests: everyone's score, time and every answer
-  const tests: DeckResults['tests'] = []
-  for (const s of deck) {
-    if (s.type !== 'testblock') continue
-    const t = s as TestBlockShowSlide
-    if (isSurvey(t)) {
-      // Surveys: every submitted answer so far (more can arrive through the link later)
-      const sheets = ((byId.get(t.id) ?? []) as unknown as TestAnswerDoc[]).filter(d => d.finished)
-      tests.push({
-        blockId: t.id, timeLimit: 0, kind: 'survey', title: t.title?.trim() || 'Survey', ...(t.askNames ? { askNames: true } : {}),
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        questions: t.questions.map(({ imgUrl, ...q }) => ({ ...q, type: qTypeOf(q) })),
-        participants: surveyParticipants(sheets),
-      })
-      continue
-    }
-    const state = testStates?.[t.id]
-    const sheets = (byId.get(t.id) ?? []) as unknown as TestAnswerDoc[]
-    if (!state || sheets.length === 0) continue
-    tests.push({
-      blockId:   t.id,
-      timeLimit: t.timeLimit,
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      questions: t.questions.map(({ imgUrl, ...q }) => ({ ...q, type: qTypeOf(q) })),
-      participants: rankTest(sheets, t.questions, state).map(r => ({
-        id: r.id, name: r.name, correct: r.correct, total: r.total,
-        timeMs: Math.round(r.timeMs), status: r.status, place: r.place, answers: r.answers,
-      })),
-    })
-  }
-  return {
-    id:            `s_${startedAt}`,
-    sessionCode,
-    conductedAt:   startedAt,
-    endedAt:       Date.now(),
-    audienceCount: peakAudience,
-    questions,
-    ...(tests.length ? { tests } : {}),
-  }
-}
-
-/* ─────────────────────────────────────────────────────────────────────────
    Timer overlay components — self-contained so only they re-render per tick,
    not the entire Present component tree (which would cause slide flashing).
    ───────────────────────────────────────────────────────────────────────── */
@@ -4628,6 +4558,28 @@ function HudTimerCount({ timerEndsAt }: { timerEndsAt: number }) {
       )}>
         {secsLeft}s
       </span>
+    </div>
+  )
+}
+
+/* ── Preview: test and survey blocks ────────────────────────────────────
+   They need a live session (phones, a clock, answers), so a preview shows
+   a plain card saying what the block is and how it runs. */
+function PreviewBlockCard({ slide }: { slide: TestBlockShowSlide }) {
+  const survey = isSurvey(slide)
+  const n = slide.questions.length
+  return (
+    <div className="flex h-full w-full items-center justify-center bg-midnight-sky-900 px-10 text-center">
+      <div className="max-w-xl">
+        <p className={cn('text-xs font-bold uppercase tracking-[0.2em]', survey ? 'text-hot-pink' : 'text-golden-sun')}>
+          {survey ? 'Survey' : 'Self-paced test'}
+        </p>
+        <h2 className="mt-3 text-4xl font-bold text-white">{slide.title?.trim() || (survey ? 'Survey' : 'Self-paced test')}</h2>
+        <p className="mt-4 text-lg font-light text-white/70">
+          {n} question{n === 1 ? '' : 's'} · {survey ? 'everyone answers on their phone' : 'everyone answers on their phone against one clock'}
+        </p>
+        <p className="mt-8 text-sm text-white/45">In a real show this screen shows the join code, the live count and the results.</p>
+      </div>
     </div>
   )
 }

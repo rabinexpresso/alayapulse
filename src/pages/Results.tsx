@@ -21,6 +21,7 @@ import {
   type Deck, type DeckResults, type ResultQuestion, type ResultResponse, type TestResult,
   type StorageBackend,
 } from '@/lib/deckStorage'
+import { loadDeckPrework, savePreworkResults } from '@/lib/prework'
 
 /** Who gave this answer: the phone's id, or the name for sessions run before
  *  ids were saved. Two people who typed the same name get different keys. */
@@ -126,6 +127,14 @@ export default function Results() {
         if (cancelled) return
         setSessionsList(list)
         setDeck(decks.find(d => d.id === deckId) ?? null)
+        // Groups sent questions before the show: their answers so far, and any
+        // that came in after the show through a link left open
+        if (activeBackend === 'cloud') {
+          const pw = await loadDeckPrework(deckId!).catch(() => null)
+          if (!pw?.groups.length || cancelled) return
+          const saved = await Promise.all(pw.groups.map(g => savePreworkResults('cloud', deckId!, g.code).catch(() => null)))
+          if (saved.some(Boolean) && !cancelled) setSessionsList(await listResults(activeBackend, deckId!))
+        }
       } catch (e) {
         console.error('Failed to load results:', e)
         if (!cancelled) setSessionsList(null)
@@ -608,6 +617,7 @@ export default function Results() {
                         <span className={highlighted ? 'text-hot-pink/70' : 'text-midnight-sky-400'}>· {formatShortDate(s.conductedAt)}</span>
                       </>
                     ) : formatChipDate(s.conductedAt)}
+                    {s.preworkOnly && <span className={highlighted ? 'text-hot-pink/70' : 'text-midnight-sky-400'}>· pre-work only so far</span>}
                   </button>
                   {!selectMode && (
                     <button
