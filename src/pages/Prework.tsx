@@ -5,7 +5,7 @@ import { Check, Lock, Send } from 'lucide-react'
 import { cn, optionLabel } from '@/lib/utils'
 import { containsProfanity } from '@/lib/profanity'
 import { subscribeToSession, submitResponse, getViewerId, type Session, type QuestionSlide, type QType } from '@/lib/session'
-import { isSurvey, type StoredTestBlockSlide, type StoredTestQuestion } from '@/lib/selfPacedTest'
+import { isSurvey, surveyOpen, type StoredTestBlockSlide, type StoredTestQuestion } from '@/lib/selfPacedTest'
 import {
   preworkOpen, markPreworkSent, preworkSentSlides, formatCloseTime, questionWord, minutesFor, PREWORK_MARKER,
 } from '@/lib/prework'
@@ -191,7 +191,24 @@ export default function Prework() {
       return message('The session has started', 'Answers before the session are closed. You can join the session now.',
         <Link to={`/join?code=${CODE}`} className="mx-auto mt-6 inline-flex items-center gap-2 rounded-xl bg-hot-pink px-6 py-3 text-sm font-semibold text-white">Join the session</Link>)
     }
-    return message('This link is closed', 'It isn’t taking answers any more. See you in the session.')
+    // After the show a survey keeps taking answers until it's closed — offer it
+    const stillOpen = session.status === 'ended' ? surveys.filter(b => surveyOpen(session.surveys?.[b.id], b, now)) : []
+    if (stillOpen.length) {
+      return frame(
+        <div className="mx-auto flex w-full max-w-xl flex-col gap-3">
+          <div className="rounded-2xl border border-midnight-sky-100 bg-white px-5 py-3.5 text-sm text-midnight-sky-600">
+            The questions before the session have closed, but the survey is still open.
+          </div>
+          {stillOpen.map(b => (
+            <SurveyRunner key={b.id} code={CODE} block={{ ...b, askNames: p.askNames }} state={session.surveys?.[b.id]} standalone
+              onSent={who => { void sendMarker(who); setSurveySent(n => n + 1) }} />
+          ))}
+        </div>,
+      )
+    }
+    return message('This link is closed', session.status === 'ended'
+      ? 'The session has ended, so it isn’t taking answers any more.'
+      : 'It isn’t taking answers any more. See you in the session.')
   }
   const surveysDone = surveys.every(b => {
     try { return !!JSON.parse(localStorage.getItem(`alaya-survey:${CODE}:${b.id}`) || 'null')?.submitted } catch { return false }

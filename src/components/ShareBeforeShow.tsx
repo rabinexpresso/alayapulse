@@ -263,6 +263,11 @@ function ClosingPicker({ mode, at, sessionDate, onChange }: {
   return (
     <div>
       <div className="flex flex-wrap gap-1.5">{pill('show', 'When the show starts')}{pill('date', 'On a date')}{pill('manual', 'When I close it')}</div>
+      <p className="mt-1.5 text-xs text-midnight-sky-500">
+        {mode === 'show' ? 'The link closes as soon as you press Start Show for this group. A survey in it stays open until you close it.'
+          : mode === 'date' ? 'The link stops taking answers at this time, before or after the show.'
+          : 'The link stays open, even after the show, until you close it here.'}
+      </p>
       {mode === 'date' && (
         <div className="mt-2 flex flex-wrap gap-2">
           <input type="date" value={date} onChange={e => e.target.value && onChange('date', inputsToMs(e.target.value, time))}
@@ -344,9 +349,9 @@ function GroupRow({ g, session, count, questionCount, busy, onCopy, onUpdate, on
 
   const open = preworkOpen(session)
   const status = !session ? { t: '…', c: 'border-midnight-sky-200 text-midnight-sky-400' }
-    : session.status === 'active' ? { t: 'Session running', c: 'border-sky-blue/40 bg-sky-blue/10 text-[#0077b3]' }
-    : session.status === 'ended' ? { t: 'Session ended', c: 'border-midnight-sky-200 bg-white text-midnight-sky-500' }
-    : open ? { t: 'Open', c: 'border-fresh-green/50 bg-fresh-green/15 text-[#0b5d27]' }
+    : session.status === 'active' ? { t: open ? 'Session running · link open' : 'Session running', c: 'border-sky-blue/40 bg-sky-blue/10 text-[#0077b3]' }
+    : open ? { t: session.status === 'ended' ? 'Session ended · link open' : 'Open', c: 'border-fresh-green/50 bg-fresh-green/15 text-[#0b5d27]' }
+    : session.status === 'ended' ? { t: 'Session ended · link closed', c: 'border-midnight-sky-200 bg-white text-midnight-sky-500' }
     : { t: 'Closed, ready to present', c: 'border-golden-sun/60 bg-golden-sun/15 text-[#8a6a00]' }
   const link = preworkLink(g.code)
 
@@ -397,14 +402,10 @@ function GroupRow({ g, session, count, questionCount, busy, onCopy, onUpdate, on
               {item(<QrCode className="size-4 text-midnight-sky-500" />, 'Show QR code', () => setMode('qr'))}
               {item(<Eye className="size-4 text-midnight-sky-500" />, 'Open the link', () => window.open(link, '_blank', 'noopener'))}
               {item(<Pencil className="size-4 text-midnight-sky-500" />, 'Rename', () => { setName(g.name); setMode('rename') })}
-              {session?.status === 'prework' || open
-                ? <>
-                    {item(<Clock className="size-4 text-midnight-sky-500" />, 'Change closing time', () => setMode('closing'))}
-                    {open
-                      ? item(<Lock className="size-4 text-midnight-sky-500" />, 'Close the link now', () => onCloseLink(true))
-                      : item(<Unlock className="size-4 text-midnight-sky-500" />, 'Open the link again', () => onCloseLink(false))}
-                  </>
-                : null}
+              {(session?.status === 'prework' || open) && item(<Clock className="size-4 text-midnight-sky-500" />, 'Change closing time', () => setMode('closing'))}
+              {open
+                ? item(<Lock className="size-4 text-midnight-sky-500" />, 'Close the link now', () => onCloseLink(true))
+                : session && item(<Unlock className="size-4 text-midnight-sky-500" />, 'Open the link again', () => onCloseLink(false))}
               <div className="my-1 h-px bg-midnight-sky-100" />
               {item(<Trash2 className="size-4" />, 'Remove group', () => { setName(g.name); setMode('remove') }, true)}
             </div>
