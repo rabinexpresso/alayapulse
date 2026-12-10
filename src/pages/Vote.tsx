@@ -7,7 +7,7 @@ import { containsProfanity } from '@/lib/profanity'
 import { Confetti, CountUp } from '@/components/Celebration'
 import { TestRunner } from '@/components/TestRunner'
 import { SurveyRunner } from '@/components/SurveyRunner'
-import { isSurvey, surveyOpen, surveyPath, type StoredTestBlockSlide } from '@/lib/selfPacedTest'
+import { isSurvey, surveyOpen, type StoredTestBlockSlide } from '@/lib/selfPacedTest'
 import { preworkAnswered } from '@/lib/prework'
 import {
   subscribeToSession, submitResponse, joinAsViewer, sendReaction, getViewerId,
@@ -87,7 +87,7 @@ export default function Vote() {
   const [oeSubmissions, setOeSubmissions] = useSharedStored<Record<string, number>>(stored('oe'), {})
   const [oeTexts,       setOeTexts]       = useSharedStored<Record<string, string[]>>(stored('oe-texts'), {})
   // A survey opened from the "still open" bar while the show has moved on
-  const [surveyView,      setSurveyView]      = useState<string | null>(null)
+  const [surveyView,      setSurveyView]      = useState<string | null>(() => searchParams.get('survey'))
   // Unsent answers, by slide + vote round
   const [drafts,          setDrafts]          = useState<Record<string, AnswerDraft>>({})
   const saveDraft = useCallback((key: string, d: AnswerDraft) => setDrafts(prev => {
@@ -213,19 +213,27 @@ export default function Vote() {
   // Worked out while rendering rather than in an effect, so the phone never
   // paints the new slide for a moment before deciding to stay where it is.
   const liveSlideId = session?.slides?.[session.currentSlide]?.id ?? ''
+  // The show (re)starting counts as a change too, even onto the same slide
+  const liveKey = `${session?.status ?? ''}|${liveSlideId}`
   useEffect(() => {
     const t = session?.timerEndsAt
     if (t && liveSlideId && !timerOwnerRef.current.has(t)) timerOwnerRef.current.set(t, liveSlideId)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session?.timerEndsAt, liveSlideId])
-  if (session && seenSlideId !== liveSlideId) {
-    setSeenSlideId(liveSlideId)
-    const left = session.slides.find(x => x.id === seenSlideId)
-    let nextSurvey = surveyView === liveSlideId ? null : surveyView
+  if (session && seenSlideId !== liveKey) {
+    setSeenSlideId(liveKey)
+    const leftId = seenSlideId.slice(seenSlideId.indexOf('|') + 1)
+    const left = leftId !== liveSlideId ? session.slides.find(x => x.id === leftId) : undefined
+    // A question or test on screen takes over from a survey opened on the side
+    // (its answers are kept on the phone, and the "Survey open" bar leads back)
+    const live = session.slides.find(x => x.id === liveSlideId)
+    const takesOver = session.status === 'active' && !!live && (INTERACTIVE_TYPES.has(live.type) || live.type === 'testblock')
+    let nextSurvey = surveyView === liveSlideId || takesOver ? null : surveyView
     let nextLate   = pendingLate === liveSlideId ? null : pendingLate
     if (left?.type === 'testblock' && isSurvey(left as StoredTestBlockSlide)) {
-      // Part-way through the survey: stay in it instead of being pulled out
-      if (surveyOpen(session.surveys?.[left.id], left as StoredTestBlockSlide) && surveyStarted(sessionCode ?? '', left.id)) nextSurvey = left.id
+      // Part-way through the survey and the host moves to a slide with nothing
+      // to answer: stay in it instead of being pulled out
+      if (!takesOver && surveyOpen(session.surveys?.[left.id], left as StoredTestBlockSlide) && surveyStarted(sessionCode ?? '', left.id)) nextSurvey = left.id
     } else if (left) {
       const wasTimed = [...timerOwnerRef.current.values()].includes(left.id)
       const key      = roundKeyOf(session, left.id)
@@ -257,13 +265,20 @@ export default function Vote() {
     .filter(x => x.type === 'testblock' && isSurvey(x as StoredTestBlockSlide))
     .map(x => x as StoredTestBlockSlide)
     .filter(b => surveyOpen(session.surveys?.[b.id], b) && !surveyAnswered(sessionCode!, b.id))
-  const onlySurvey = session.slides.filter(x => x.type === 'testblock' && isSurvey(x as StoredTestBlockSlide)).length === 1
 
   // Questions sent before the show: answered on the before-the-show page
   if (session.status === 'prework') return <Navigate to={`/p/${session.code}`} replace />
 
   if (session.status === 'ended') {
-    return <WrapState session={session} attendeeName={attendeeName} surveyHref={openSurveys[0] ? surveyPath(sessionCode!, openSurveys[0].id, onlySurvey) : undefined} />
+    const shown = surveyView ? session.slides.find(x => x.id === surveyView) as StoredTestBlockSlide | undefined : undefined
+    if (shown) {
+      return (
+        <main className="flex min-h-screen flex-col bg-midnight-sky-50/60 px-4 pb-10 pt-4">
+          <SurveyRunner code={sessionCode!} block={shown} state={session.surveys?.[shown.id]} defaultName={quizName || attendeeName} onBack={() => setSurveyView(null)} />
+        </main>
+      )
+    }
+    return <WrapState session={session} attendeeName={attendeeName} onOpenSurvey={openSurveys[0] ? () => setSurveyView(openSurveys[0].id) : undefined} />
   }
 
   // ── Name gate — a live quiz or a self-paced test needs a name ──────────
@@ -567,7 +582,7 @@ export default function Vote() {
       {!surveyView && !answeringLate && openSurveys
         // A survey from the pre-work is open from the start of the show; like
         // any survey, it's only offered here once the show has reached it
-        .filter(b => b.id !== liveSlideId && (!session.prework?.slideIds.includes(b.id) || session.slides.findIndex(x => x.id === b.id) < session.currentSlide))
+        .filter(b => b.id !== liveSlideId && (!session.prework?.slideIds.includes(b.id) || session.slides.findIndex(x => x.id === b.id) < session.currentSlide || surveyStarted(sessionCode!, b.id)))
         .slice(0, 1).map(b => (
         <button
           key={b.id}
@@ -1001,7 +1016,7 @@ function SubmittedState() {
    Wrap state — full-page dark screen shown when the session has ended
    ───────────────────────────────────────────────────────────────────────── */
 
-function WrapState({ session: _session, attendeeName, surveyHref }: { session: Session; attendeeName?: string; surveyHref?: string }) {
+function WrapState({ session: _session, attendeeName, onOpenSurvey }: { session: Session; attendeeName?: string; onOpenSurvey?: () => void }) {
   return (
     <motion.main
       initial={{ opacity: 0 }}
@@ -1059,13 +1074,13 @@ function WrapState({ session: _session, attendeeName, surveyHref }: { session: S
           transition={{ duration: 0.5, delay: 0.52, ease: [0.16, 1, 0.3, 1] }}
           className="flex flex-col items-center gap-3"
         >
-          {surveyHref && (
-            <Link
-              to={surveyHref}
+          {onOpenSurvey && (
+            <button
+              onClick={onOpenSurvey}
               className="inline-flex items-center gap-2 rounded-2xl bg-hot-pink px-6 py-3 text-sm font-semibold text-white shadow-[0_0_24px_-6px] shadow-hot-pink/60"
             >
               <ClipboardList className="size-4" /> The survey is still open — answer it
-            </Link>
+            </button>
           )}
           <Link
             to="/join"

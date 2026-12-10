@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef, createContext, useContext, type ReactNode } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
-import { createSession, updateSessionState, updateSessionSlides, subscribeToViewerCount, subscribeToSession, type Session } from '@/lib/session'
+import { createSession, updateSessionState, updateSessionSlides, subscribeToViewerCount, subscribeToSession, clearTimer, type Session } from '@/lib/session'
 import {
   EMPTY_PREWORK, loadDeckPrework, saveDeckPrework, createGroupSession, updateGroupSession, syncGroupSession, startGroupShow,
   preworkOpen, subscribePreworkCounts, preworkLink, closeSummary, savePreworkResults,
@@ -1917,6 +1917,11 @@ export default function Create() {
     await keepPrework({ ...settings, groups: [...settings.groups, g] }, deckId)
   }
 
+  /** Survey blocks in the link (they close and open with it). */
+  const linkSurveyIds = () => slides
+    .filter(x => x.type === 'testblock' && isSurvey(x as TestHeaderSlide) && preworkRef.current.slideIds.includes(x.id))
+    .map(x => x.id)
+
   const updatePreworkGroup = async (g: PreworkGroup, patch: Partial<GroupDraft>) => {
     const ng: PreworkGroup = { ...g, ...patch }
     if (ng.closeMode !== 'date') delete ng.closeAt
@@ -1925,7 +1930,7 @@ export default function Create() {
     await updateGroupSession(g.code, {
       groupName: ng.name, label: ng.name, closeMode: ng.closeMode, closeAt: ng.closeMode === 'date' ? ng.closeAt ?? null : null,
       ...(patch.sessionDate !== undefined ? { sessionDate: patch.sessionDate ?? null } : {}),
-    })
+    }, groupSessions[g.code]?.status === 'prework' || 'closeMode' in patch ? linkSurveyIds() : [])
   }
 
   const closePreworkGroup = async (g: PreworkGroup, closed: boolean) => {
@@ -1938,12 +1943,12 @@ export default function Create() {
       const settings = preworkRef.current
       await keepPrework({ ...settings, groups: settings.groups.map(x => (x.id === g.id ? { ...x, closeMode: 'manual' as const, closeAt: undefined } : x)) })
     }
-    await updateGroupSession(g.code, { closed, ...(reopenByHand ? { closeMode: 'manual' as const, closeAt: null } : {}) })
+    await updateGroupSession(g.code, { closed, ...(reopenByHand ? { closeMode: 'manual' as const, closeAt: null } : {}) }, linkSurveyIds())
   }
 
   const removePreworkGroup = async (g: PreworkGroup, label: string) => {
     if (currentDeckId) await savePreworkResults('cloud', currentDeckId, g.code, label).catch(e => console.warn('Could not save the group to Results:', e))
-    await updateGroupSession(g.code, { closed: true }).catch(() => { /* already gone */ })
+    await updateGroupSession(g.code, { closed: true }, linkSurveyIds()).catch(() => { /* already gone */ })
     const settings = preworkRef.current
     await keepPrework({ ...settings, groups: settings.groups.filter(x => x.id !== g.id) })
   }
@@ -1961,6 +1966,7 @@ export default function Create() {
       setSlides(cloudSlides)
       const { show, startSlide } = toShow(cloudSlides)
       await updateSessionSlides(g.code, show, isQuiz)
+      await clearTimer(g.code).catch(() => { /* none running */ })
       const current = groupSessions[g.code]?.prework
       const sp: SessionPrework = {
         ...(current ?? { askNames: prework.askNames, closeMode: g.closeMode, closeAt: g.closeAt ?? null, groupName: g.name }),
@@ -2021,6 +2027,8 @@ export default function Create() {
       const { show, startSlide } = toShow(cloudSlides)
       // Resync slides first so audience index matches presenter's deck
       await updateSessionSlides(resumeCode, show, isQuiz)
+      // A countdown left from before the show ended must not reappear on phones
+      await clearTimer(resumeCode).catch(() => { /* none running */ })
       await updateSessionState(resumeCode, startSlide, 'question')
       navigate(`/present/${resumeCode}`, { state: { slides: show, deckTitle, sessionCode: resumeCode, startSlide, deckId: currentDeckId, isQuiz, quizAutoOff } })
     } catch (err) {

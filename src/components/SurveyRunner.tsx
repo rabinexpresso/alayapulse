@@ -77,6 +77,15 @@ export function SurveyRunner({ code, block, state, defaultName = '', onBack, sta
     setDraft(d)
     try { localStorage.setItem(key, JSON.stringify(d.submitted ? { id: d.id, name: '', answers: {}, submitted: true } : d)) } catch { /* storage full */ }
   }
+  // A name typed elsewhere on the page (the before-the-show form) fills this
+  // one in too — until the person types a different name here
+  const lastDefault = useRef(defaultName)
+  useEffect(() => {
+    if (defaultName === lastDefault.current) return
+    if (!draft.submitted && (!draft.name || draft.name === lastDefault.current)) save({ ...draft, name: defaultName })
+    lastDefault.current = defaultName
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [defaultName])
   const setAnswer = (qid: string, a: TestAnswer) => {
     save({ ...draft, answers: { ...draft.answers, [qid]: a } })
     if (errors[qid]) setErrors(e => { const n = { ...e }; delete n[qid]; return n })

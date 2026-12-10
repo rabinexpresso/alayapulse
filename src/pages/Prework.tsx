@@ -292,7 +292,15 @@ export default function Prework() {
 
       {surveys.map(b => (
         <div key={b.id} className={questions.length > 0 ? 'mt-4' : ''}>
-          <SurveyRunner code={CODE} block={b} state={session.surveys?.[b.id]} standalone onSent={who => { void sendMarker(who); setSurveySent(n => n + 1) }} />
+          <SurveyRunner
+            code={CODE}
+            // The link's Anonymous / Ask for names applies to its surveys too
+            block={{ ...b, askNames: p.askNames }}
+            state={session.surveys?.[b.id]}
+            defaultName={name.trim()}
+            standalone
+            onSent={who => { void sendMarker(who); setSurveySent(n => n + 1) }}
+          />
         </div>
       ))}
     </div>,

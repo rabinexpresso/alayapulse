@@ -167,7 +167,7 @@ export function ShareBeforeShowDialog({
                 ['anon', 'Anonymous', 'No names are recorded'],
                 ['names', 'Ask for names', 'Results shows who has done the pre-work'],
               ]} />
-              <p className="mt-2 text-xs text-midnight-sky-400">A survey in the link keeps its own Anonymous / Ask for names setting.</p>
+              <p className="mt-2 text-xs text-midnight-sky-400">Applies to everything in the link, surveys included. During the show, a survey uses its own setting.</p>
             </div>
             <div>
               <p className="mb-2 text-xs font-semibold text-midnight-sky-800">During the show</p>

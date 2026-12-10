@@ -120,8 +120,9 @@ function sessionPrework(deck: DeckPrework, g: Pick<PreworkGroup, 'name' | 'sessi
 export async function createGroupSession(title: string, showSlides: any[], isQuiz: boolean, deck: DeckPrework,
   g: Pick<PreworkGroup, 'name' | 'sessionDate' | 'closeMode' | 'closeAt'>): Promise<string> {
   const now = Date.now()
-  const surveys: Record<string, { status: 'open'; openedAt: number }> = {}
-  for (const s of showSlides) if (s.type === 'testblock' && isSurvey(s) && deck.slideIds.includes(s.id)) surveys[s.id] = { status: 'open', openedAt: now }
+  const closeAt = g.closeMode === 'date' && g.closeAt ? { closeAt: g.closeAt } : {}
+  const surveys: Record<string, { status: 'open'; openedAt: number; closeAt?: number }> = {}
+  for (const s of showSlides) if (s.type === 'testblock' && isSurvey(s) && deck.slideIds.includes(s.id)) surveys[s.id] = { status: 'open', openedAt: now, ...closeAt }
   return createSession(title, showSlides, isQuiz, {
     status:  'prework',
     label:   g.name,
@@ -130,12 +131,21 @@ export async function createGroupSession(title: string, showSlides: any[], isQui
   })
 }
 
-/** Changes one group's link (name, closing, closed). */
-export async function updateGroupSession(code: string, patch: Partial<SessionPrework> & { label?: string }): Promise<void> {
+/** Changes one group's link (name, closing, closed). The surveys in the
+ *  link (surveyIds) close and open with it, and keep its closing time. */
+export async function updateGroupSession(code: string, patch: Partial<SessionPrework> & { label?: string }, surveyIds: string[] = []): Promise<void> {
   const upd: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(patch)) {
     if (k === 'label') { upd.label = v; continue }
     upd[`prework.${k}`] = v === undefined ? deleteField() : v
+  }
+  const now = Date.now()
+  for (const id of surveyIds) {
+    if (patch.closed === true) { upd[`surveys.${id}.status`] = 'closed'; upd[`surveys.${id}.closedAt`] = now }
+    if (patch.closed === false) upd[`surveys.${id}.status`] = 'open'
+    if ('closeMode' in patch || 'closeAt' in patch) {
+      upd[`surveys.${id}.closeAt`] = patch.closeMode === 'date' && patch.closeAt ? patch.closeAt : deleteField()
+    }
   }
   await updateDoc(doc(db, 'sessions', code.toUpperCase()), upd)
 }
@@ -165,8 +175,10 @@ export async function startGroupShow(code: string, sp: SessionPrework, surveyIds
     'prework.duringShow': sp.duringShow,
   }
   if (sp.closeMode === 'show') upd['prework.closed'] = true
+  // A link closing on a date closes its surveys then too, show or no show
+  const closeAt = sp.closeMode === 'date' && sp.closeAt ? { closeAt: sp.closeAt } : {}
   for (const id of surveyIds) {
-    upd[`surveys.${id}`] = sp.duringShow === 'open' ? { status: 'open', openedAt: now } : { status: 'closed', openedAt: now, closedAt: now }
+    upd[`surveys.${id}`] = sp.duringShow === 'open' ? { status: 'open', openedAt: now, ...closeAt } : { status: 'closed', openedAt: now, closedAt: now }
   }
   await updateDoc(doc(db, 'sessions', code.toUpperCase()), upd)
 }

@@ -68,11 +68,14 @@ export interface SurveyState {
   status:    'open' | 'closed'
   openedAt:  number
   closedAt?: number
+  /** Stops taking answers at this time (ms) — set when the survey went out
+   *  before the show with a group whose link closes on a date. */
+  closeAt?:  number
 }
 
 /** Taking answers right now? Closed by hand, or past its closing time, means no. */
 export const surveyOpen = (state: SurveyState | undefined, block: { closeAt?: number }, now = Date.now()) =>
-  state?.status === 'open' && !(block.closeAt && now >= block.closeAt)
+  state?.status === 'open' && !(block.closeAt && now >= block.closeAt) && !(state.closeAt && now >= state.closeAt)
 
 /** Where people answer later: the session code, plus the block when a deck has more than one survey. */
 export const surveyPath = (code: string, blockId: string, onlySurvey: boolean) =>

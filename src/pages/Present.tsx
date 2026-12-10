@@ -640,6 +640,8 @@ export default function Present() {
         console.error('Failed to capture session results:', e)
       }
       endSession(code, label).catch(console.error)
+      // A running countdown would come back on phones if the show is resumed
+      clearTimer(code).catch(console.error)
     }
     navigate('/create', { state: {
       slides: stateSlides,

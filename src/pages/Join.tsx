@@ -1,7 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from 'react'
 import { useNavigate, useSearchParams, Link } from 'react-router-dom'
 import { getSessionByCode } from '@/lib/session'
-import { isSurvey, surveyOpen, surveyPath, type StoredTestBlockSlide } from '@/lib/selfPacedTest'
+import { isSurvey, surveyOpen, type StoredTestBlockSlide } from '@/lib/selfPacedTest'
 import { motion, AnimatePresence } from 'framer-motion'
 import { AlertCircle } from 'lucide-react'
 import { AlayaMark } from '@/components/AlayaMark'
@@ -164,8 +164,11 @@ export default function Join() {
         const surveys = session.slides.filter(s => s.type === 'testblock' && isSurvey(s as StoredTestBlockSlide)) as StoredTestBlockSlide[]
         const open = surveys.find(b => surveyOpen(session.surveys?.[b.id], b))
         if (open) {
+          // Answered inside the session page, so a resumed show reaches this phone
           setStatus('idle')
-          navigate(surveyPath(session.code, open.id, surveys.length === 1))
+          const params = new URLSearchParams({ emoji, survey: open.id })
+          if (name) params.set('name', name)
+          navigate(`/vote/${session.code}?${params}`)
           return
         }
         setStatus('error')

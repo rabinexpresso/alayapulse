@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import { SurveyRunner } from '@/components/SurveyRunner'
 import { subscribeToSession, type Session } from '@/lib/session'
 import { isSurvey, type StoredTestBlockSlide } from '@/lib/selfPacedTest'
@@ -36,7 +36,20 @@ export default function Survey() {
             <p className="mt-2 text-sm text-midnight-sky-500">Check the link — or ask whoever sent it for a new one.</p>
           </div>
         ) : (
-          <SurveyRunner code={code} block={block} state={session.surveys?.[block.id]} standalone />
+          <>
+            {/* The presenter is showing the session (again): offer the way in */}
+            {session.status === 'active' && (
+              <div className="mx-auto mb-3 flex w-full max-w-xl items-center gap-3 rounded-2xl border border-sky-blue/40 bg-sky-blue/10 px-4 py-3 text-sm text-midnight-sky-800">
+                <span className="relative flex size-2 shrink-0">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-sky-blue opacity-60" />
+                  <span className="relative inline-flex size-2 rounded-full bg-sky-blue" />
+                </span>
+                <span className="min-w-0 flex-1"><b>The session is live.</b> Your survey answers are kept on this phone.</span>
+                <Link to={`/join?code=${code.toUpperCase()}`} className="shrink-0 rounded-xl bg-hot-pink px-3.5 py-1.5 text-sm font-semibold text-white">Join</Link>
+              </div>
+            )}
+            <SurveyRunner code={code} block={block} state={session.surveys?.[block.id]} standalone />
+          </>
         )}
       </div>
     </main>
