@@ -4360,7 +4360,7 @@ function LeaderboardSlideView({
 
   return (
     <div
-      className={`absolute inset-0 flex flex-col overflow-hidden px-14 pt-12 ${tc.outerPb}${!lbBg ? ' bg-gradient-to-b from-midnight-sky-900 via-midnight-sky-900 to-[#1a0a3a]' : ''}`}
+      className={`absolute inset-0 flex flex-col overflow-hidden px-6 pt-12 ${tc.outerPb}${!lbBg ? ' bg-gradient-to-b from-midnight-sky-900 via-midnight-sky-900 to-[#1a0a3a]' : ''}`}
       style={lbBgStyle}
     >
 
@@ -4450,11 +4450,13 @@ function LeaderboardSlideView({
               is shrunk to fit under the title, so #1 is never cut off on short
               windows — sized for all 10 rows up front, so it doesn't jump as
               rows are revealed. */}
-          <div ref={lbMeasureRef} aria-hidden className={`pointer-events-none invisible absolute inset-x-0 top-0 flex flex-col px-4 py-3 ${tc.listGap}`}>
+          {/* Side room grows with the screen: the winner's row is drawn 2% wider
+              with a glowing outline, and the box clips anything past its edges */}
+          <div ref={lbMeasureRef} aria-hidden className={`pointer-events-none invisible absolute inset-x-0 top-0 flex flex-col px-[calc(1%+40px)] py-6 ${tc.listGap}`}>
             {top10.map(e => renderRow(e, true))}
           </div>
           <div
-            className={`flex w-full shrink-0 flex-col px-4 py-3 ${tc.listGap}`}
+            className={`flex w-full shrink-0 flex-col px-[calc(1%+40px)] py-6 ${tc.listGap}`}
             style={lbScale < 1 ? { transform: `scale(${lbScale})`, transformOrigin: 'center center' } : undefined}
           >
             {revealedEntries.map(e => renderRow(e))}
