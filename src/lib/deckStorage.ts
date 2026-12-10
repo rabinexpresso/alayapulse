@@ -51,6 +51,8 @@ export interface ResultResponse {
    *  `speed`  = 0..100 bonus based on remaining timer. Absent for non-quiz
    *  sessions and for sessions run before points capture was added. */
   quizPoints?: { answer: number; speed: number }
+  /** Sent through the before-the-show link. */
+  prework?: boolean
 }
 
 export interface ResultQuestion {
@@ -110,6 +112,11 @@ export interface TestResultParticipant {
   place:   number
   /** question id → their answer (shape depends on the question type) */
   answers: Record<string, TestAnswer>
+  /** Survey with names: the phone and name it came from (same id as their
+   *  live answers and test), so People by group can put it on their row. */
+  personId?: string
+  /** Survey sent through the before-the-show link. */
+  prework?: boolean
   /** Survey: when they sent it (unix ms). */
   submittedAt?: number
 }

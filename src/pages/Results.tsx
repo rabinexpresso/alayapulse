@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import {
   Download, Clock, Users, BarChart2, Cloud as CloudIcon,
   TrendingUp, ChevronDown, ChevronUp, Star, AlertCircle,
-  Trash2, History, CheckCircle2, Table2, Check, ClipboardCheck, ClipboardList, Pencil, Tag,
+  Trash2, History, CheckCircle2, Table2, Check, ClipboardCheck, ClipboardList, Pencil, Tag, CalendarDays,
 } from 'lucide-react'
 import { AlayaMark } from '@/components/AlayaMark'
 import { cn, optionLabel } from '@/lib/utils'
@@ -12,6 +12,7 @@ import { aggregateRanking, parseRanking, rankingOrder, rankingPlaces, topChoiceT
 import { KindTag, KIND_INFO, TestResultSection, liveKind, testBookPart, addTestPdf, type QuestionKind } from '@/components/TestResults'
 import { writeResultsBook, qHeader, type BookPart } from '@/lib/excelBook'
 import { SurveyResultSection } from '@/components/SurveyResults'
+import { PeopleByGroup } from '@/components/PeopleByGroup'
 import { hasAnswer, surveyParticipants } from '@/lib/selfPacedTest'
 import { fetchSurveySheets, setSessionLabel } from '@/lib/session'
 import { surveyBookPart, addSurveyPdf } from '@/lib/surveyReport'
@@ -106,6 +107,8 @@ export default function Results() {
   const [showBulkConfirm, setShowBulkConfirm] = useState(false)
   // Which part of the session is showing (live questions, a test, a survey)
   const [partKey, setPartKey] = useState<string | null>(null)
+  // One session at a time, or everyone listed under their group
+  const [view, setView] = useState<'session' | 'people'>('session')
   // Naming the shown session ("Sydney team")
   const [nameDraft, setNameDraft] = useState<string | null>(null)
   const [savingName, setSavingName] = useState(false)
@@ -477,6 +480,8 @@ export default function Results() {
           <div className="h-5 w-px bg-white/15" />
           <AlayaMark className="text-white" />
           <div className="flex-1" />
+          {/* These export the session showing; People by group has its own Excel */}
+          {view === 'session' && <>
           <button
             onClick={handleDownloadExcel}
             disabled={isDownloadingXlsx}
@@ -493,6 +498,7 @@ export default function Results() {
             <Download className="size-3.5" />
             {isDownloading ? 'Generating…' : 'Download PDF'}
           </button>
+          </>}
         </div>
       </header>
 
@@ -510,6 +516,19 @@ export default function Results() {
           <h1 className="text-4xl font-bold tracking-tight text-midnight-sky-900 sm:text-5xl">
             {deckTitle}
           </h1>
+
+          {/* By session (as before) or People by group */}
+          <div className="mt-4 inline-flex rounded-xl border border-midnight-sky-100 bg-white p-1 shadow-sm" role="tablist" aria-label="How to look at the results">
+            {([['session', 'By session', <CalendarDays key="i" className="size-3.5" />], ['people', 'People by group', <Users key="i" className="size-3.5" />]] as const).map(([v, label, icon]) => (
+              <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)}
+                className={cn('flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm transition',
+                  view === v ? 'bg-midnight-sky-900 font-semibold text-white' : 'font-medium text-midnight-sky-600 hover:text-midnight-sky-900')}>
+                {icon}{label}
+              </button>
+            ))}
+          </div>
+
+          {view === 'session' && (<>
 
           {/* Who this session was with — tells sessions of the same deck apart */}
           <div className="mt-3 flex min-h-9 flex-wrap items-center gap-2">
@@ -660,9 +679,11 @@ export default function Results() {
               )
             )}
           </div>
+          </>)}
         </motion.div>
 
         {/* Stat cards */}
+        {view === 'session' && <>
         <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-3">
           <StatCard
             icon={<Users className="size-4" />}
@@ -699,10 +720,14 @@ export default function Results() {
             </div>
           </motion.div>
         )}
+        </>}
       </section>
 
+      {/* Everyone, under the group they were in */}
+      {view === 'people' && <PeopleByGroup sessions={sessionsList} deckTitle={deckTitle} />}
+
       {/* The session's parts — tabs when there's more than one */}
-      {parts.length > 1 && (
+      {view === 'session' && parts.length > 1 && (
         <nav className="mx-auto max-w-6xl px-6 pb-5" aria-label="Parts of this session">
           <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-midnight-sky-500">In this session — in the order you showed them</p>
           <div className="flex flex-wrap gap-2">
@@ -729,7 +754,7 @@ export default function Results() {
       )}
 
       {/* Self-paced test */}
-      {activePart?.kind === 'test' && activePart.test && (
+      {view === 'session' && activePart?.kind === 'test' && activePart.test && (
         <section className="mx-auto max-w-6xl space-y-4 px-6 pb-20">
           <TestResultSection key={activePart.key} test={activePart.test} index={testsOnly.indexOf(activePart.test)}
             title={`${deckTitle}${testsOnly.length > 1 ? ` test ${testsOnly.indexOf(activePart.test) + 1}` : ''}`} />
@@ -737,14 +762,14 @@ export default function Results() {
       )}
 
       {/* Survey */}
-      {activePart?.kind === 'survey' && activePart.test && (
+      {view === 'session' && activePart?.kind === 'survey' && activePart.test && (
         <section className="mx-auto max-w-6xl space-y-4 px-6 pb-20">
           <SurveyResultSection key={activePart.key} survey={activePart.test} deckTitle={deckTitle} sessionCode={results.sessionCode} conductedAt={results.conductedAt} sessionName={sessionName} />
         </section>
       )}
 
       {/* Live questions */}
-      {activePart?.kind === 'live' && (
+      {view === 'session' && activePart?.kind === 'live' && (
       <section className="mx-auto max-w-6xl px-6 pb-20">
         <div className="space-y-4">
           {results.questions.map((q, idx) => (

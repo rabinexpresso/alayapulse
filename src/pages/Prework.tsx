@@ -316,6 +316,7 @@ export default function Prework() {
             state={session.surveys?.[b.id]}
             defaultName={name.trim()}
             standalone
+            prework
             onSent={who => { void sendMarker(who); setSurveySent(n => n + 1) }}
           />
         </div>

@@ -550,6 +550,10 @@ export interface TestAnswerDoc {
    *  lower number, so an old copy stuck on a phone can't overwrite a newer one. */
   rev?:             number
   submittedAt?:     unknown
+  /** Survey with names: the phone + name id, the same as their live answers. */
+  personId?:        string
+  /** Survey sent through the before-the-show link. */
+  prework?:         boolean
 }
 
 export const testAnswerDocId = (blockId: string, personId: string) => `${blockId}__${personId}`
@@ -660,7 +664,7 @@ export function rankTest(docs: TestAnswerDoc[], questions: TestQuestion[], state
 /** Survey answer sheets → saved results rows (everyone who submitted), oldest first. */
 export function surveyParticipants(sheets: TestAnswerDoc[]): {
   id: string; name: string; correct: number; total: number; timeMs: number; status: 'submitted'; place: number
-  answers: Record<string, TestAnswer>; submittedAt: number
+  answers: Record<string, TestAnswer>; submittedAt: number; personId?: string; prework?: boolean
 }[] {
   return sheets
     .filter(d => d.finished)
@@ -668,6 +672,8 @@ export function surveyParticipants(sheets: TestAnswerDoc[]): {
       id: d.respondentId, name: (d.respondentName || 'Anonymous').trim() || 'Anonymous',
       correct: 0, total: 0, timeMs: 0, status: 'submitted' as const, place: 0,
       answers: d.answers ?? {}, submittedAt: tsMs(d.finishedServer) ?? tsMs(d.submittedAt) ?? Date.now(),
+      ...(d.personId ? { personId: d.personId } : {}),
+      ...(d.prework ? { prework: true } : {}),
     }))
     .sort((a, b) => a.submittedAt - b.submittedAt)
 }

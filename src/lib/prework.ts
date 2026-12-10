@@ -311,7 +311,9 @@ export async function savePreworkResults(backend: StorageBackend, deckId: string
   if (name) next.label = name
   if (sess.status === 'prework') next.preworkOnly = true
   else delete next.preworkOnly
-  if (prev && answerTotal(prev) >= answerTotal(next) && prev.label === next.label && !!prev.preworkOnly === !!next.preworkOnly) return null
+  const marks = (r: DeckResults) => r.questions.reduce((n, q) => n + q.responses.filter(x => x.prework).length, 0)
+    + (r.tests ?? []).reduce((n, t) => n + t.participants.filter(x => x.prework || x.personId).length, 0)
+  if (prev && answerTotal(prev) >= answerTotal(next) && prev.label === next.label && !!prev.preworkOnly === !!next.preworkOnly && marks(prev) >= marks(next)) return null
   await saveResults(backend, deckId, next)
   return next
 }

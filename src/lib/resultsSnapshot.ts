@@ -49,6 +49,7 @@ export function buildResultsSnapshot(
         // rejects `undefined`, and non-quiz responses have no points.
         ...(r.quizPoints ? { quizPoints: r.quizPoints } : {}),
         ...(r.respondentId ? { id: r.respondentId } : {}),
+        ...(r.prework ? { prework: true } : {}),
       }))
       .sort((a, b) => a.time - b.time)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

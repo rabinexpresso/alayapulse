@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Check, ClipboardList, Lock, WifiOff, Loader2, ArrowLeft } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { finishTestSheet, writeTestSheetRest } from '@/lib/session'
+import { finishTestSheet, writeTestSheetRest, getViewerId } from '@/lib/session'
 import { OpenAnswer, ShortAnswers, RateItems, RankItems } from '@/components/TestRunner'
 import {
   answerState, qTypeOf, surveyOpen, surveyMinutes,
@@ -45,7 +45,7 @@ function cleanAnswers(qs: StoredTestQuestion[], answers: Record<string, TestAnsw
   return out
 }
 
-export function SurveyRunner({ code, block, state, defaultName = '', onBack, standalone = false, onSent }: {
+export function SurveyRunner({ code, block, state, defaultName = '', onBack, standalone = false, onSent, prework = false }: {
   code:         string
   block:        StoredTestBlockSlide
   state:        SurveyState | undefined
@@ -57,6 +57,8 @@ export function SurveyRunner({ code, block, state, defaultName = '', onBack, sta
   standalone?:  boolean
   /** Told once the answers have gone (the before-the-show page counts people). */
   onSent?:      (name: string) => void
+  /** Sent through the before-the-show link. */
+  prework?:     boolean
 }) {
   const key = `alaya-survey:${code.toUpperCase()}:${block.id}`
   const qs = block.questions
@@ -132,6 +134,10 @@ export function SurveyRunner({ code, block, state, defaultName = '', onBack, sta
       respondentName: block.askNames ? draft.name.trim() : 'Anonymous',
       round: 0, current: 0, rev: 1,
       answers: cleanAnswers(qs, draft.answers),
+      // Named: the same phone + name id as their live answers, so Results can
+      // put it on their row. Anonymous: nothing that could point back to them.
+      ...(block.askNames && draft.name.trim() ? { personId: getViewerId(draft.name.trim()) } : {}),
+      ...(prework ? { prework: true } : {}),
     }
     try {
       try {
