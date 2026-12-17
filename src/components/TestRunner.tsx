@@ -660,7 +660,7 @@ function Results({ block, state, sheet, personId }: {
                   {r.correct.slice().sort((a, b) => a - b).map(k => `${optionLabel(k, q.options.length)}. ${q.options[k]}`).join(', ')}
                 </p>
               )}
-              {r?.explanation && <p className="mt-2 rounded-xl bg-white/70 px-3 py-2 text-xs leading-relaxed text-midnight-sky-600">{r.explanation}</p>}
+              {r?.explanation && <p className="mt-2 whitespace-pre-line rounded-xl bg-white/70 px-3 py-2 text-xs leading-relaxed text-midnight-sky-600">{r.explanation}</p>}
             </div>
           )
         })}

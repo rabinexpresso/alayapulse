@@ -326,7 +326,7 @@ function TestQuestionCard({ q, i, ps }: { q: TestResultQuestion; i: number; ps: 
             )
           })}
         </div>
-        {q.explanation && <p className="mt-3 rounded-lg bg-golden-sun/10 px-3 py-2 text-xs leading-relaxed text-midnight-sky-700"><span className="font-semibold">Explanation: </span>{q.explanation}</p>}
+        {q.explanation && <p className="mt-3 whitespace-pre-line rounded-lg bg-golden-sun/10 px-3 py-2 text-xs leading-relaxed text-midnight-sky-700"><span className="font-semibold">Explanation: </span>{q.explanation}</p>}
       </div>
       {answered.length > 0 && (
         <>

@@ -25,11 +25,11 @@ import {
   X, Table2, Check, Undo2, Redo2, Trophy, ImageIcon,
   ChevronUp, ChevronDown, ChevronsUp, ChevronsDown, Clock,
   Share2, Link2, ListOrdered, ClipboardCheck, ListChecks, ChevronRight, ClipboardList,
-  ArrowLeft, Download, Eye, Save, SlidersHorizontal,
+  ArrowLeft, Download, Eye, Save, SlidersHorizontal, Loader2, AlertCircle,
 } from 'lucide-react'
 import { AlayaMark } from '@/components/AlayaMark'
 import { PersistentHtmlIframe } from '@/components/PersistentHtmlIframe'
-import { cn, optionLabel, MAX_MCQ_OPTIONS, MAX_VIZ_OPTIONS } from '@/lib/utils'
+import { cn, optionLabel, MAX_MCQ_OPTIONS, MAX_VIZ_OPTIONS, useAutoGrow } from '@/lib/utils'
 import { GRADIENT_THEMES, gradientCss, themeFill } from '@/lib/gradients'
 import { injectSlideNavigation } from '@/lib/importFile'
 import {
@@ -866,6 +866,16 @@ export default function Create() {
   // "Saved 2 minutes ago" under the deck title
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(deckFromState?.updatedAt ?? null)
   const [, setClockTick] = useState(0)
+  // Unsaved changes: every change counts up editRev; a save marks the count it wrote
+  const editRevRef  = useRef(0)
+  const savedRevRef = useRef(0)
+  const [editRev,  setEditRev]  = useState(0)
+  const [savedRev, setSavedRev] = useState(0)
+  const [saveFailed, setSaveFailed] = useState(false)
+  const unsaved = editRev > savedRev
+  const saveState: SaveState = isSaving ? 'saving' : saveFailed ? 'failed' : unsaved || !currentDeckId ? 'unsaved' : 'saved'
+  const mountedRef = useRef(true)
+  useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false } }, [])
   // Auto-split toast — appears briefly after importing an HTML deck that
   // was detected as a multi-slide slideshow. Lets the user undo if the
   // detection was wrong (e.g. the file isn't actually a slideshow).
@@ -878,11 +888,13 @@ export default function Create() {
   const [largeHtmlToast, setLargeHtmlToast] = useState<{
     fileName: string; sizeKB: number
   } | null>(null)
-  // Quiz-on toast — shown when the user enables quiz mode
-  // 'add'    → no leaderboard slide yet; offer to insert one
-  // 'exists' → leaderboard already present; just confirm quiz is on
-  // 'auto'   → switched on automatically because a correct answer was marked
-  const [quizOnToast, setQuizOnToast] = useState<'add' | 'exists' | 'auto' | null>(null)
+  // Live quiz note under the top bar
+  // 'auto'    → switched on by itself because a right answer was marked
+  // 'on'      → switched on by hand
+  // 'how'     → switch pressed with nothing live to score: how it works
+  // 'off'     → switched off by itself: no live question has a right answer now
+  // 'handOff' → switched off by hand: stays off for this deck
+  const [quizOnToast, setQuizOnToast] = useState<'auto' | 'on' | 'how' | 'off' | 'handOff' | null>(null)
   // The Leaderboard slide auto-added with it, so "Turn off" can take it away again
   const autoLeaderboardId = useRef<string | null>(null)
   const [csvImportToast, setCsvImportToast] = useState<{ count: number; message?: string } | null>(null)
@@ -902,8 +914,13 @@ export default function Create() {
   // Refs so pushHistory (stable, [] deps) always reads the latest values.
   const slidesRef     = useRef<Slide[]>(slides)
   const selectedIdRef = useRef<string | null>(selectedId)
-  useEffect(() => { slidesRef.current = slides },         [slides])
-  useEffect(() => { selectedIdRef.current = selectedId }, [selectedId])
+  slidesRef.current = slides
+  selectedIdRef.current = selectedId
+  // The latest of everything a save writes, so a save never writes an older copy
+  const deckTitleRef   = useRef(deckTitle);     deckTitleRef.current = deckTitle
+  const isQuizRef      = useRef(isQuiz);        isQuizRef.current = isQuiz
+  const quizAutoOffRef = useRef(quizAutoOff);   quizAutoOffRef.current = quizAutoOff
+  const deckIdRef      = useRef(currentDeckId); deckIdRef.current = currentDeckId ?? deckIdRef.current
 
   const pushHistory = useCallback(() => {
     const MAX = 20
@@ -983,15 +1000,37 @@ export default function Create() {
     })
   }
 
-  // De-dupe concurrent saveDeck() calls (e.g. auto-save fires while user
-  // also clicks Save). Without this guard, two calls with no currentDeckId
-  // each mint their own uid() and we end up with duplicate decks.
+  // One save at a time (two at once could each make a new deck). A save asked
+  // for while one is running happens straight after it, with the latest
+  // changes, so nothing typed during a save is left out.
   const pendingSaveRef = useRef<Promise<string | null> | null>(null)
+  const queuedSaveRef  = useRef<Promise<string | null> | null>(null)
+  // Slides a save put back with picture links: not a change by the user
+  const quietSlidesRef = useRef<Slide[] | null>(null)
   const saveDeck = async (backend?: StorageBackend): Promise<string | null> => {
-    if (pendingSaveRef.current) return pendingSaveRef.current
-    const promise = (async (): Promise<string | null> => {
+    const pending = pendingSaveRef.current
+    if (pending) {
+      if (!queuedSaveRef.current) {
+        queuedSaveRef.current = pending.catch(() => null).then(() => {
+          queuedSaveRef.current = null
+          if (pendingSaveRef.current === pending) pendingSaveRef.current = null
+          // Nothing changed while it saved: done
+          if (editRevRef.current <= savedRevRef.current && deckIdRef.current) return deckIdRef.current
+          return saveDeckRef.current(backend)
+        })
+      }
+      return queuedSaveRef.current
+    }
     const b = backend ?? storageBackend
     if (!b) { setShowSaveModal(true); return null }
+    // What this save writes: the latest of everything, right now
+    const rev          = editRevRef.current
+    const slidesNow    = slidesRef.current
+    const titleNow     = deckTitleRef.current
+    const deckIdNow    = deckIdRef.current
+    const quizNow      = isQuizRef.current
+    const quizOffNow   = quizAutoOffRef.current
+    const promise = (async (): Promise<string | null> => {
     setIsSaving(true)
     try {
       // Authenticate first so auth.currentUser?.uid is set before uploading images —
@@ -1007,42 +1046,45 @@ export default function Create() {
       }
       // If saving a NEW deck (no id yet), auto-disambiguate the title against existing decks.
       // Existing decks keep whatever title the user typed — no surprise renames on update.
-      const finalTitle = currentDeckId
-        ? deckTitle
-        : await getUniqueDeckTitle(deckTitle || 'Untitled session', b, currentDeckId)
-      if (!currentDeckId && finalTitle !== deckTitle) {
-        // Reflect the new unique title in the input so the user can see what was saved
-        setDeckTitle(finalTitle)
+      const finalTitle = deckIdNow
+        ? titleNow
+        : await getUniqueDeckTitle(titleNow || 'Untitled session', b, deckIdNow)
+      if (!deckIdNow && finalTitle !== titleNow) {
+        // Show the saved name — unless they've typed another one meanwhile
+        setDeckTitle((t: string) => (t === titleNow ? finalTitle : t))
       }
 
-      // Upload images after auth (user ID confirmed).
-      // Track whether data URLs existed BEFORE uploading so we know whether to
-      // write https:// URLs back into React state. This prevents an auto-save loop:
-      // setSlides → useEffect → auto-save → setSlides → … Only fires once, when
-      // there are actual data URLs to replace. After that, slides hold https:// URLs
-      // and hadDataUrls is false, so setSlides is never called again.
+      // Upload images after auth (user ID confirmed), then put the picture
+      // links into the editor so they aren't uploaded again — only if nothing
+      // was edited meanwhile, or that edit would be lost (the next save
+      // uploads them instead).
       const userSlug = auth.currentUser?.email?.split('@')[0].toLowerCase().replace(/[^a-z0-9]/g, '-')
                     ?? auth.currentUser?.uid
-      const hadDataUrls = b === 'cloud' && slidesHaveDataUrls(slides)
+      const hadDataUrls = b === 'cloud' && slidesHaveDataUrls(slidesNow)
       const slidesToSave = b === 'cloud'
-        ? await toCloudinarySlides(slides, userSlug)
-        : slides
-      if (hadDataUrls) setSlides(slidesToSave)
+        ? await toCloudinarySlides(slidesNow, userSlug)
+        : slidesNow
+      if (hadDataUrls && slidesRef.current === slidesNow) {
+        quietSlidesRef.current = slidesToSave
+        setSlides(prev => (prev === slidesNow ? slidesToSave : prev))
+      }
 
       const deck: Deck = {
-        id:        currentDeckId ?? uid(),
+        id:        deckIdNow ?? uid(),
         title:     finalTitle,
         slides:    slidesToSave as unknown[],
         createdAt: Date.now(),
         updatedAt: Date.now(),
-        ...(isQuiz ? { isQuiz: true } : {}),
-        ...(quizAutoOff ? { quizAutoOff: true } : {}),
+        ...(quizNow ? { isQuiz: true } : {}),
+        ...(quizOffNow ? { quizAutoOff: true } : {}),
       }
       if (b === 'browser') {
         await browserSaveDeck(deck)
       } else {
         await cloudSaveDeck(deck)
       }
+      deckIdRef.current = deck.id
+      if (!deckIdNow) setCurrentDeckId(deck.id)
       // Persist the show's results too (separate doc / store), once —
       // later deck saves must not overwrite newer survey answers or a name
       // given on the Results page.
@@ -1062,22 +1104,39 @@ export default function Create() {
           setTimeout(() => setSaveError(null), 6000)
         }
       }
-      if (!currentDeckId) {
-        setCurrentDeckId(deck.id)
+      if (!deckIdNow) {
         // Persist so remounts (browser-back from /results) reuse this deck
         if (lastResults?.sessionCode) {
           sessionStorage.setItem(`alaya-autosave-${lastResults.sessionCode}`, deck.id)
         }
       }
+      savedRevRef.current = Math.max(savedRevRef.current, rev)
+      setSavedRev(savedRevRef.current)
+      setSaveFailed(false)
       setSavedToast(true)
-      setLastSavedAt(Date.now())
+      setLastSavedAt(deck.updatedAt)
       setTimeout(() => setSavedToast(false), 2500)
+      // Coming back to the editor (Back, or refreshing the page) opens what
+      // the page remembers — make that this saved copy, not the one it was
+      // opened with
+      if (mountedRef.current) {
+        try {
+          const st = window.history.state ?? {}
+          window.history.replaceState({ ...st, usr: {
+            ...(st.usr ?? {}),
+            deck: { ...deck, title: deckTitleRef.current === titleNow ? finalTitle : deckTitleRef.current },
+            deckId: deck.id, slides: undefined, deckTitle: undefined, isQuiz: undefined, quizAutoOff: undefined,
+            selectedSlideId: selectedIdRef.current ?? undefined,
+          } }, '')
+        } catch { /* too big for the page's memory: Back shows the older copy */ }
+      }
       // Links still collecting answers get the edited questions
       if (b === 'cloud' && preworkRef.current.groups.length) void syncOpenGroups(slidesToSave as Slide[])
       return deck.id
     } catch (err) {
       console.error('Save failed:', err)
       const msg = err instanceof Error ? err.message : 'Unknown error'
+      setSaveFailed(true)
       setSaveError(`Save failed: ${msg}`)
       setTimeout(() => setSaveError(null), 5000)
       return null
@@ -1087,7 +1146,17 @@ export default function Create() {
     }
     })()
     pendingSaveRef.current = promise
-    try { return await promise } finally { pendingSaveRef.current = null }
+    try { return await promise } finally { if (pendingSaveRef.current === promise) pendingSaveRef.current = null }
+  }
+
+  /** Saves any unsaved changes before leaving the editor. False if that failed. */
+  const saveBeforeLeaving = async (): Promise<boolean> => {
+    if (autoSaveTimerRef.current) { clearTimeout(autoSaveTimerRef.current); autoSaveTimerRef.current = null }
+    const changed = editRevRef.current > savedRevRef.current
+    if (!changed && !pendingSaveRef.current) return true
+    if (!storageBackend) return !changed || window.confirm('This deck isn’t saved yet. Leave without saving it?')
+    const id = await saveDeckRef.current(storageBackend)
+    return id !== null
   }
 
   const handleChooseBrowser = () => {
@@ -1562,6 +1631,14 @@ export default function Create() {
 
   // `auto` = switched on because a correct answer was marked, not by hand.
   const turnQuizOn = (auto: boolean) => {
+    // Nothing live to score yet: explain instead of switching on an empty quiz.
+    // Pressing the switch still means "make this a quiz", so marking a right
+    // answer later turns it on.
+    if (liveScoredMcqs(slides).length === 0) {
+      setQuizAutoOff(false)
+      setQuizOnToast('how')
+      return
+    }
     setSlides(prev => {
       // 30 s default on every live MCQ without a timer — speed points need one
       const inTest = testMembership(prev)
@@ -1573,23 +1650,30 @@ export default function Create() {
     })
     setIsQuiz(true)
     setQuizAutoOff(false)
-    setQuizOnToast(auto ? 'auto' : liveScoredMcqs(slides).length > 0 || slides.some(s => s.type === 'leaderboard') ? 'exists' : 'add')
+    setQuizOnToast(auto ? 'auto' : 'on')
   }
 
-  const turnQuizOff = () => {
+  /** Off. By hand (`byHand`) it stays off for this deck — right answers are
+   *  still revealed, without points. By itself when nothing live is scored. */
+  const turnQuizOff = (byHand = true, announce = true) => {
     // Take away the leaderboard we added ourselves, but never one the host made
     const lbId = autoLeaderboardId.current
     if (lbId) setSlides(prev => prev.filter(s => s.id !== lbId))
     autoLeaderboardId.current = null
     setIsQuiz(false)
-    setQuizAutoOff(true)
-    setQuizOnToast(null)
+    if (byHand) setQuizAutoOff(true)
+    setQuizOnToast(!announce ? null : byHand ? 'handOff' : 'off')
   }
 
-  // Marking a correct answer makes the deck a quiz — switch Quiz mode on so
-  // nobody forgets it, unless the host has turned it off for this deck.
+  // Live quiz follows the deck: on when a live question (not one in a
+  // self-paced test) has a right answer marked, off when none has — unless
+  // the host turned it off by hand for this deck.
+  const openedSlidesRef = useRef(slides)
   useEffect(() => {
-    if (isQuiz || quizAutoOff || liveScoredMcqs(slides).length === 0) return
+    const scored = liveScoredMcqs(slides).length > 0
+    // Opening a deck that was a quiz with nothing to score: quietly off
+    if (isQuiz && !scored) return turnQuizOff(false, slides !== openedSlidesRef.current)
+    if (isQuiz || quizAutoOff || !scored) return
     turnQuizOn(true)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slides, isQuiz, quizAutoOff])
@@ -1687,27 +1771,42 @@ export default function Create() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastResults, storageBackend])
 
-  // ── Auto-save on change (debounced 3 s) ─────────────────────────────
-  // Fires 3 seconds after any slide content or title change, but only
-  // when a storage backend is already chosen — we never pop the save
-  // modal automatically while the user is in the middle of editing.
-  // Skips on the very first render so we don't re-save decks loaded from
-  // My Decks without any actual change.
+  // ── Auto-save on change (2 s after the last change) ─────────────────
+  // Every change to the slides, the title or Live quiz counts as unsaved
+  // until a save writes it. Saves by itself only when a storage place is
+  // already chosen — the save window never pops up mid-edit. Opening a deck
+  // isn't a change, so it isn't saved again for nothing.
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const hasEditedRef     = useRef(false)
+  const seenRef = useRef({ slides, deckTitle, isQuiz, quizAutoOff })
   useEffect(() => {
-    // Mark that we've seen at least one render so subsequent changes are real edits
-    if (!hasEditedRef.current) { hasEditedRef.current = true; return }
+    const seen = seenRef.current
+    if (seen.slides === slides && seen.deckTitle === deckTitle && seen.isQuiz === isQuiz && seen.quizAutoOff === quizAutoOff) return
+    seenRef.current = { slides, deckTitle, isQuiz, quizAutoOff }
+    // A save putting picture links in isn't an edit
+    if (quietSlidesRef.current === slides && seen.deckTitle === deckTitle && seen.isQuiz === isQuiz && seen.quizAutoOff === quizAutoOff) {
+      quietSlidesRef.current = null
+      return
+    }
+    editRevRef.current += 1
+    setEditRev(editRevRef.current)
     if (!storageBackend || slides.length === 0) return
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current)
     autoSaveTimerRef.current = setTimeout(() => {
-      saveDeck(storageBackend).catch(() => { /* shown via saveError state */ })
-    }, 3000)
-    return () => {
-      if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current)
-    }
+      autoSaveTimerRef.current = null
+      saveDeckRef.current(storageBackend).catch(() => { /* shown via saveError state */ })
+    }, 2000)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slides, deckTitle])
+  }, [slides, deckTitle, isQuiz, quizAutoOff])
+  useEffect(() => () => { if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current) }, [])
+
+  // Closing the tab or reloading with unsaved changes: the browser asks first
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (editRevRef.current > savedRevRef.current || pendingSaveRef.current) { e.preventDefault(); e.returnValue = '' }
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [])
 
   // Split a single HTML slide into N slides — each pointing at a different
   // internal slide of the source HTML deck (hash navigation: #/0, #/1, …).
@@ -1782,6 +1881,7 @@ export default function Create() {
     setStarting(true)
     setSessionError(null)
     try {
+      if (storageBackend) await saveBeforeLeaving()
       // Upload any base64 images (PDF/question/content/canvas) to Cloudinary FIRST.
       // The session doc has a hard 1 MB Firestore limit, so we must store short
       // https:// URLs — never raw base64 — or large images silently break.
@@ -1793,7 +1893,7 @@ export default function Create() {
       // Start from whichever slide is currently selected in the panel
       const { show, startSlide } = toShow(cloudSlides)
       const code = await createSession(deckTitle, show, isQuiz)
-      navigate(`/present/${code}`, { state: { slides: show, deckTitle, sessionCode: code, startSlide, deckId: currentDeckId, isQuiz, quizAutoOff } })
+      navigate(`/present/${code}`, { state: { slides: show, deckTitle: deckTitleRef.current, sessionCode: code, startSlide, deckId: deckIdRef.current, isQuiz, quizAutoOff } })
     } catch (err) {
       console.error('Failed to start session:', err)
       const msg = err instanceof Error ? err.message : 'Unknown error'
@@ -1961,6 +2061,7 @@ export default function Create() {
     setStarting(true)
     setSessionError(null)
     try {
+      if (storageBackend) await saveBeforeLeaving()
       const userSlug = auth.currentUser?.email?.split('@')[0].toLowerCase().replace(/[^a-z0-9]/g, '-') ?? auth.currentUser?.uid
       const cloudSlides = await toCloudinarySlides(isQuiz ? withLeaderboard(slides) : slides, userSlug)
       setSlides(cloudSlides)
@@ -1975,7 +2076,7 @@ export default function Create() {
       const surveyIds = show.filter(x => x.type === 'testblock' && isSurvey(x as TestHeaderSlide) && prework.slideIds.includes(x.id)).map(x => x.id)
       await startGroupShow(g.code, sp, surveyIds)
       await updateSessionState(g.code, startSlide, 'question')
-      navigate(`/present/${g.code}`, { state: { slides: show, deckTitle, sessionCode: g.code, startSlide, deckId: currentDeckId, isQuiz, quizAutoOff } })
+      navigate(`/present/${g.code}`, { state: { slides: show, deckTitle: deckTitleRef.current, sessionCode: g.code, startSlide, deckId: deckIdRef.current, isQuiz, quizAutoOff } })
     } catch (err) {
       console.error('Failed to start the group’s show:', err)
       const msg = err instanceof Error ? err.message : 'Unknown error'
@@ -1986,11 +2087,12 @@ export default function Create() {
   }
 
   /** The deck full screen as in a show: no session, no code, nothing saved. */
-  const startPreview = () => {
+  const startPreview = async () => {
     setStartMenuOpen(false)
     if (slides.length === 0) return
+    if (storageBackend) await saveBeforeLeaving()
     const { show, startSlide } = toShow(isQuiz ? withLeaderboard(slides) : slides)
-    navigate('/present/preview', { state: { slides: show, deckTitle, startSlide, deckId: currentDeckId, isQuiz, quizAutoOff, preview: true, returnSessionCode: resumeCode } })
+    navigate('/present/preview', { state: { slides: show, deckTitle: deckTitleRef.current, startSlide, deckId: deckIdRef.current, isQuiz, quizAutoOff, preview: true, returnSessionCode: resumeCode } })
   }
 
   /** The pink button: carry on, ask which group, or start a new show. */
@@ -2019,6 +2121,7 @@ export default function Create() {
     setStarting(true)
     setSessionError(null)
     try {
+      if (storageBackend) await saveBeforeLeaving()
       // Upload base64 images to Cloudinary first (1 MB Firestore doc limit).
       const userSlug = auth.currentUser?.email?.split('@')[0].toLowerCase().replace(/[^a-z0-9]/g, '-')
                     ?? auth.currentUser?.uid
@@ -2030,7 +2133,7 @@ export default function Create() {
       // A countdown left from before the show ended must not reappear on phones
       await clearTimer(resumeCode).catch(() => { /* none running */ })
       await updateSessionState(resumeCode, startSlide, 'question')
-      navigate(`/present/${resumeCode}`, { state: { slides: show, deckTitle, sessionCode: resumeCode, startSlide, deckId: currentDeckId, isQuiz, quizAutoOff } })
+      navigate(`/present/${resumeCode}`, { state: { slides: show, deckTitle: deckTitleRef.current, sessionCode: resumeCode, startSlide, deckId: deckIdRef.current, isQuiz, quizAutoOff } })
     } catch (err) {
       console.error('Failed to resume session:', err)
       const msg = err instanceof Error ? err.message : 'Unknown error'
@@ -2073,7 +2176,14 @@ export default function Create() {
 
         {/* Left: back, logo, undo / redo */}
         <div className="flex shrink-0 items-center gap-1">
-          <button onClick={() => navigate('/decks')} className={BAR_TEXT}>
+          <button
+            onClick={async () => {
+              // Save first; if that fails, ask before leaving the changes behind
+              if (!(await saveBeforeLeaving()) && (!storageBackend || !window.confirm('Your latest changes couldn’t be saved. Leave anyway?'))) return
+              navigate('/decks')
+            }}
+            className={BAR_TEXT}
+          >
             <ArrowLeft className="size-4" />My Decks
           </button>
           <span className="mx-1.5 h-5 w-px bg-white/15" />
@@ -2091,26 +2201,24 @@ export default function Create() {
             aria-label="Deck title"
             className="w-full max-w-md border-b border-transparent bg-transparent px-2 text-center text-sm font-semibold text-white outline-none transition-colors placeholder:text-white/30 hover:border-white/20 focus:border-hot-pink"
           />
-          <button
-            onClick={() => { if (!isSaving) void saveDeck() }}
-            title="Save now (Ctrl+S)"
-            className={cn('mt-0.5 flex items-center gap-1 text-[11px] transition', saveError ? 'text-red-300' : 'text-white/50 hover:text-white/80')}
-          >
-            {isSaving ? 'Saving…'
-              : saveError ? 'Not saved — click to try again'
-              : savedToast || lastSavedAt ? <><Check className="size-3 text-fresh-green" />{savedToast ? 'Saved' : `Saved ${savedAgo(lastSavedAt!)}`}</>
-              : 'Not saved yet'}
-          </button>
+          <p aria-live="polite" className={cn('mt-0.5 flex items-center gap-1 text-[11px]', saveFailed ? 'text-red-300' : 'text-white/50')}>
+            {saveState === 'saving' ? 'Saving…'
+              : saveState === 'failed' ? 'Couldn’t save. Check your connection, then press Save.'
+              : saveState === 'unsaved' ? (currentDeckId ? 'Unsaved changes' : 'Not saved yet')
+              : savedToast || !lastSavedAt ? <><Check className="size-3 text-fresh-green" />All changes saved</>
+              : <><Check className="size-3 text-fresh-green" />All changes saved · {savedAgo(lastSavedAt)}</>}
+          </p>
         </div>
 
-        {/* Right: quiz, share, results, start */}
+        {/* Right: save, quiz, share, results, start */}
         <div className="flex shrink-0 items-center gap-2">
+          <SaveButton state={saveState} onSave={() => { if (saveState !== 'saving') void saveDeck() }} />
           <motion.button
             onClick={() => (isQuiz ? turnQuizOff() : turnQuizOn(false))}
             whileTap={{ scale: 0.96 }}
             role="switch"
             aria-checked={isQuiz}
-            title="Live quiz gives points for questions you show one at a time on the big screen. Self-paced tests don't need it — they're always scored."
+            title="Live quiz gives points for live questions with a right answer marked. It turns on and off by itself. Turn it off to reveal right answers without points. Self-paced tests don't need it: they're always scored."
             className={cn(BAR_BTN, isQuiz && 'border-golden-sun/45 text-golden-sun')}
           >
             <Trophy className="size-3.5" />
@@ -2144,9 +2252,6 @@ export default function Create() {
                 <BarMenuItem icon={<Copy className="size-4" />} title="Copy deck link" sub="A colleague gets their own copy of this deck" onClick={handleCopyLink} />
                 <BarMenuItem icon={<Download className="size-4" />} title="Download a backup" sub="Keep a copy of the deck file"
                   onClick={() => { setShareMenuOpen(false); downloadDeckJSON(deckTitle, slides) }} />
-                <div className="mx-2 my-1.5 h-px bg-midnight-sky-100" />
-                <BarMenuItem icon={<Save className="size-4" />} title="Save now" sub="It also saves by itself" kbd="Ctrl S"
-                  onClick={() => { setShareMenuOpen(false); void saveDeck() }} />
               </div>
             )}
             {shareError && (
@@ -2165,7 +2270,9 @@ export default function Create() {
               <motion.button
                 onClick={async () => {
                   if (!canViewResults) return
-                  let targetId = currentDeckId
+                  // Save first, so coming back shows the latest
+                  if (!(await saveBeforeLeaving()) && (!storageBackend || !window.confirm('Your latest changes couldn’t be saved. Open Results anyway?'))) return
+                  let targetId = deckIdRef.current
                   if (!targetId) {
                     targetId = await saveDeck() ?? undefined
                   }
@@ -2381,15 +2488,16 @@ export default function Create() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -10 }}
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="absolute left-1/2 top-16 z-40 flex -translate-x-1/2 items-center gap-3 rounded-full border border-golden-sun/30 bg-white px-4 py-2 shadow-[0_8px_24px_-8px_rgba(0,0,121,0.18)]"
+            className="absolute left-1/2 top-16 z-40 flex w-max max-w-[min(92vw,46rem)] -translate-x-1/2 items-center gap-3 rounded-2xl border border-golden-sun/30 bg-white px-4 py-2 shadow-[0_8px_24px_-8px_rgba(0,0,121,0.18)]"
           >
             <Trophy className="size-3.5 shrink-0 text-golden-sun" />
-            {quizOnToast === 'auto' ? (
+            {quizOnToast === 'auto' || quizOnToast === 'on' ? (
               <>
-                <span className="text-xs font-medium text-midnight-sky-700">
-                  <span className="font-semibold text-midnight-sky-900">Live quiz turned on</span> — answers are scored.{' '}
+                <span className="text-xs font-medium leading-snug text-midnight-sky-700">
+                  <span className="font-semibold text-midnight-sky-900">Live quiz {quizOnToast === 'auto' ? 'turned on' : 'is on'}.</span>{' '}
+                  Live questions with a right answer score points.{' '}
                   {autoLeaderboardId.current
-                    ? 'A Leaderboard slide was added at the end of your deck — drag it anywhere.'
+                    ? 'A Leaderboard slide was added at the end of your deck. Drag it anywhere.'
                     : 'Your Leaderboard slide will show the winners.'}
                 </span>
                 <button
@@ -2399,24 +2507,16 @@ export default function Create() {
                   Turn off
                 </button>
               </>
-            ) : quizOnToast === 'add' ? (
-              <>
-                <span className="text-xs font-medium text-midnight-sky-700">
-                  Add a Leaderboard slide to show the top 10 players
-                </span>
-                <button
-                  onClick={() => {
-                    addLeaderboard()
-                    setQuizOnToast(null)
-                  }}
-                  className="rounded-full bg-golden-sun px-2.5 py-1 text-[11px] font-semibold text-midnight-sky-900 transition hover:opacity-90"
-                >
-                  Add leaderboard
-                </button>
-              </>
             ) : (
-              <span className="text-xs font-medium text-midnight-sky-700">
-                Leaderboard slide already in your deck ✓
+              <span className="text-xs font-medium leading-snug text-midnight-sky-700">
+                {quizOnToast === 'how' ? <>
+                  <span className="font-semibold text-midnight-sky-900">Live quiz turns on by itself</span> when you mark the right answer on a live multiple-choice question.
+                  {slides.some(s => s.type === 'testblock' && !isSurvey(s as TestHeaderSlide)) && ' Self-paced tests don’t need it: they’re always scored, with their own leaderboard.'}
+                </> : quizOnToast === 'off' ? <>
+                  <span className="font-semibold text-midnight-sky-900">Live quiz turned off.</span> No live question has a right answer marked now.
+                </> : <>
+                  <span className="font-semibold text-midnight-sky-900">Live quiz is off for this deck.</span> You can still reveal right answers, without points.
+                </>}
               </span>
             )}
             <button
@@ -2677,6 +2777,53 @@ function BarMenuItem({ icon, title, sub, badge, kbd, accent = false, onClick }: 
       </span>
       {kbd && <span className="mt-1 shrink-0 rounded border border-midnight-sky-100 px-1.5 text-[10.5px] text-midnight-sky-400">{kbd}</span>}
     </button>
+  )
+}
+
+/** A text box that grows to show everything in it, however long. */
+function GrowingTextarea(props: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { value: string }) {
+  const ref = useRef<HTMLTextAreaElement>(null)
+  useAutoGrow(ref, props.value)
+  return <textarea ref={ref} {...props} />
+}
+
+type SaveState = 'unsaved' | 'saving' | 'saved' | 'failed'
+const SAVE_KEY = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘ S' : 'Ctrl S'
+
+/** The top bar's Save button: shows whether everything is saved, and saves
+ *  when pressed. A tip on hover tells people about the keyboard shortcut. */
+function SaveButton({ state, onSave }: { state: SaveState; onSave: () => void }) {
+  const tip = state === 'unsaved' ? 'Save your changes'
+    : state === 'saved' ? 'Everything is saved. It also saves by itself as you work.'
+    : state === 'failed' ? 'The last save didn’t work. Press to try again.'
+    : null
+  return (
+    <div className="group relative">
+      <button
+        onClick={onSave}
+        aria-label={state === 'saved' ? 'Saved' : state === 'saving' ? 'Saving' : 'Save'}
+        className={cn(
+          'relative flex h-8 min-w-[5.75rem] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-sm font-medium transition',
+          state === 'unsaved' && 'border-white/35 bg-white/[0.1] text-white hover:border-white/50 hover:bg-white/[0.16]',
+          state === 'saving' && 'cursor-default border-white/15 bg-white/[0.04] text-white/70',
+          state === 'saved' && 'border-white/10 bg-transparent text-white/55 hover:border-white/25 hover:text-white/80',
+          state === 'failed' && 'border-red-300/50 bg-red-500/15 text-red-100 hover:bg-red-500/25',
+        )}
+      >
+        {state === 'saving' ? <Loader2 className="size-3.5 animate-spin" />
+          : state === 'saved' ? <Check className="size-3.5 text-fresh-green" />
+          : state === 'failed' ? <AlertCircle className="size-3.5" />
+          : <Save className="size-3.5" />}
+        {state === 'saving' ? 'Saving…' : state === 'saved' ? 'Saved' : state === 'failed' ? 'Save again' : 'Save'}
+        {state === 'unsaved' && <span aria-hidden className="absolute -right-1 -top-1 size-2.5 rounded-full border-2 border-midnight-sky-900 bg-hot-pink" />}
+      </button>
+      {tip && (
+        <span role="tooltip" className="pointer-events-none absolute left-1/2 top-full z-50 mt-2 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-lg border border-midnight-sky-100 bg-white px-2.5 py-1.5 text-xs text-midnight-sky-700 opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-hover:delay-300 group-focus-within:opacity-100">
+          {tip}
+          <kbd className="rounded border border-midnight-sky-200 bg-midnight-sky-50 px-1.5 font-sans text-[10.5px] font-semibold text-midnight-sky-500">{SAVE_KEY}</kbd>
+        </span>
+      )}
+    </div>
   )
 }
 
@@ -5051,12 +5198,12 @@ function MCQEditor({ slide, onUpdate, onPushHistory }: {
             {inTest ? 'shown in the answer review after the test, and on each phone' : 'shown on big screen when answer is revealed'}
           </span>
         </label>
-        <textarea
+        <GrowingTextarea
           value={slide.explanation ?? ''}
           onChange={e => onUpdate({ explanation: e.target.value || undefined })}
           placeholder="Optional — explain why the correct answer is right…"
           rows={3}
-          className="w-full resize-none rounded-xl border border-midnight-sky-200 bg-white px-3.5 py-2.5 text-sm text-midnight-sky-800 placeholder:text-midnight-sky-400 focus:border-sky-blue focus:outline-none focus:ring-2 focus:ring-sky-blue/20"
+          className="w-full resize-none overflow-hidden rounded-xl leading-relaxed border border-midnight-sky-200 bg-white px-3.5 py-2.5 text-sm text-midnight-sky-800 placeholder:text-midnight-sky-400 focus:border-sky-blue focus:outline-none focus:ring-2 focus:ring-sky-blue/20"
         />
       </div>
     </div>
@@ -7950,12 +8097,12 @@ function TestMarking({ slide, onUpdate }: { slide: QuestionSlide; onUpdate: (pat
       <label className="mb-1.5 mt-4 block text-xs font-medium text-midnight-sky-700">
         Marking guide <span className="font-light text-midnight-sky-500">optional — what a good answer includes. Press Enter to put each point on its own line. Never shown on phones; you can show it in the answer review, and it’s used for AI marking</span>
       </label>
-      <textarea
+      <GrowingTextarea
         value={slide.markingGuide ?? ''}
         onChange={e => onUpdate({ markingGuide: e.target.value || undefined })}
         rows={3}
         placeholder="e.g. Mentions capacity to repay (2 marks), names the 5 Cs (2 marks), gives an example (1 mark)"
-        className="w-full resize-y rounded-xl border border-midnight-sky-200 bg-white px-3.5 py-2.5 text-sm text-midnight-sky-800 placeholder:text-midnight-sky-400 focus:border-golden-sun focus:outline-none focus:ring-2 focus:ring-golden-sun/20"
+        className="w-full resize-none overflow-hidden rounded-xl leading-relaxed border border-midnight-sky-200 bg-white px-3.5 py-2.5 text-sm text-midnight-sky-800 placeholder:text-midnight-sky-400 focus:border-golden-sun focus:outline-none focus:ring-2 focus:ring-golden-sun/20"
       />
     </div>
   )

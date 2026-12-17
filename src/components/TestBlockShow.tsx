@@ -546,9 +546,10 @@ function TestReviewView({ index, total, question, sheets }: {
       {multi && <p className="mt-3 text-sm text-(--fg)/45">{question.correctAnswers.length} correct options — percentages show how many people picked each one.</p>}
 
       {question.explanation && (
-        <div className="mt-6 rounded-2xl border border-(--accent)/25 bg-(--accent)/10 px-6 py-4">
+        // Shrinks to the room left and scrolls, so a long one never runs off the screen
+        <div className="mt-6 min-h-0 overflow-y-auto rounded-2xl border border-(--accent)/25 bg-(--accent)/10 px-6 py-4 [scrollbar-width:thin]">
           <p className="text-xs font-bold uppercase tracking-widest text-(--accent)">Explanation</p>
-          <p className="mt-1.5 text-lg leading-relaxed text-(--fg)/90">{question.explanation}</p>
+          <p className={cn('mt-1.5 whitespace-pre-line leading-relaxed text-(--fg)/90', question.explanation.length > 450 ? 'text-base' : 'text-lg')}>{question.explanation}</p>
         </div>
       )}
       <p className="mt-auto pt-4 text-sm text-(--fg)/35">{answered.length} answered this question</p>

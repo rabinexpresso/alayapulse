@@ -2779,13 +2779,14 @@ function ResultsSlideView({
               >
                 <div
                   className={cn(
-                    'mt-4 rounded-2xl border px-5 py-4 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+                    'mt-4 rounded-2xl border px-5 py-4 overflow-y-auto [scrollbar-width:thin]',
                     c.isDark ? 'border-teal-400/30 bg-teal-900/60' : 'border-white/15 bg-midnight-sky-900/85'
                   )}
-                  style={{ maxHeight: '7rem' }}
+                  // Room for a long explanation; past that it scrolls
+                  style={{ maxHeight: '38vh' }}
                 >
                   <p className={cn('mb-1.5 text-[10px] font-bold uppercase tracking-widest', c.isDark ? 'text-teal-300' : 'text-golden-sun')}>Explanation</p>
-                  <p className="text-sm leading-relaxed text-white/90">{slide.explanation}</p>
+                  <p className="whitespace-pre-line text-sm leading-relaxed text-white/90">{slide.explanation}</p>
                 </div>
               </motion.div>
             )}
