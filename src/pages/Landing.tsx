@@ -1,8 +1,14 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { motion } from 'framer-motion'
-import { Link } from 'react-router-dom'
-import { BarChart2, QrCode, FileImage } from 'lucide-react'
+import { Link, useNavigate } from 'react-router-dom'
+import {
+  ArrowRight, BarChart2, BookOpen, ClipboardCheck, ClipboardList, FileDown, Link2, Send,
+  Smartphone, Star, Table2, Trophy,
+} from 'lucide-react'
 import { AlayaMark } from '@/components/AlayaMark'
+import { cn } from '@/lib/utils'
+
+const EASE = [0.16, 1, 0.3, 1] as const
 
 /* ─────────────────────────────────────────────────────────────────────────
    Landing page
@@ -28,7 +34,7 @@ export default function Landing() {
 
         <Hero />
         <HowItWorks />
-        <Features />
+        <WhatYouCanRun />
         <FooterStrip />
       </main>
     </div>
@@ -50,33 +56,32 @@ function Nav() {
         animate={{ x: ['-100%', '200%'] }}
         transition={{ duration: 1.8, ease: [0.4, 0, 0.2, 1], repeat: Infinity, repeatDelay: 7, delay: 2 }}
       />
-      <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-4 sm:px-10">
-        <Link to="/">
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-5 py-3 sm:px-10 sm:py-4">
+        <Link to="/" className="shrink-0">
           <AlayaMark className="text-white" />
         </Link>
-        <div className="flex items-center gap-6">
-          <nav className="hidden items-center gap-8 text-sm font-light text-white/70 md:flex">
+        <div className="flex items-center gap-8">
+          {/* Plain links on wide screens; on smaller ones they're in the hero and the footer */}
+          <nav className="hidden items-center gap-7 text-sm font-light text-white/70 lg:flex">
             <a href="#how" className="transition hover:text-white">How it works</a>
-            <a href="#features" className="transition hover:text-white">Features</a>
+            <a href="#run" className="transition hover:text-white">What you can run</a>
+            <Link to="/guide" className="transition hover:text-white">User Guide</Link>
           </nav>
-          <Link
-            to="/guide"
-            className="hidden rounded-full bg-hot-pink px-4 py-2 text-sm font-semibold text-white shadow-[0_0_14px_-4px] shadow-hot-pink/50 transition-all hover:scale-[1.02] hover:shadow-[0_0_20px_-2px] hover:shadow-hot-pink/70 sm:inline-flex"
-          >
-            User Guide
-          </Link>
-          <Link
-            to="/join"
-            className="hidden rounded-full bg-sky-blue px-4 py-2 text-sm font-semibold text-white shadow-[0_0_14px_-4px] shadow-sky-blue/50 transition-all hover:scale-[1.02] hover:shadow-[0_0_20px_-2px] hover:shadow-sky-blue/70 sm:inline-flex"
-          >
-            Join Session
-          </Link>
-          <Link
-            to="/decks"
-            className="rounded-full bg-fresh-green px-4 py-2 text-sm font-semibold text-white shadow-[0_0_14px_-4px] shadow-fresh-green/50 transition-all hover:scale-[1.02] hover:shadow-[0_0_20px_-2px] hover:shadow-fresh-green/70"
-          >
-            Create Session
-          </Link>
+          {/* Both buttons stay visible on phones: people joining, and hosts going to their decks */}
+          <div className="flex items-center gap-2 sm:gap-2.5">
+            <Link
+              to="/join"
+              className="rounded-full border border-white/30 bg-white/5 px-3.5 py-2 text-[13px] font-semibold text-white transition-all hover:border-white/50 hover:bg-white/10 sm:px-4 sm:text-sm"
+            >
+              Join
+            </Link>
+            <Link
+              to="/decks"
+              className="rounded-full bg-hot-pink px-3.5 py-2 text-[13px] font-semibold text-white shadow-[0_0_14px_-4px] shadow-hot-pink/60 transition-all hover:scale-[1.02] hover:shadow-[0_0_20px_-2px] hover:shadow-hot-pink/70 sm:px-4 sm:text-sm"
+            >
+              My Decks
+            </Link>
+          </div>
         </div>
       </div>
     </header>
@@ -250,45 +255,61 @@ function Hero() {
     <section className="relative z-10 flex min-h-[calc(100vh-72px)] flex-col items-center justify-center">
       <ShaderBg />
 
-      <div className="relative z-10 mx-auto flex w-full max-w-6xl flex-col items-center px-6 pb-20 pt-12 text-center sm:px-10">
+      {/* On phones the code box comes first (most phone visitors are joining),
+          then the host buttons. From sm up the page reads in its normal order. */}
+      <div className="relative z-10 mx-auto flex w-full max-w-6xl flex-col items-center px-5 pb-20 pt-10 text-center sm:px-10 sm:pt-12">
         <AnimatedHeadline />
 
         <motion.p
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.7, delay: 0.65, ease: [0.16, 1, 0.3, 1] }}
-          className="mt-8 max-w-2xl text-balance text-lg font-light text-white/70 sm:text-xl"
+          transition={{ duration: 0.7, delay: 0.65, ease: EASE }}
+          className="mt-6 max-w-2xl text-balance text-base font-light leading-relaxed text-white/70 sm:mt-8 sm:text-xl"
         >
-          Every person in the room has a question or an answer. Now you can hear all of them — not just the loudest ones. Free, unlimited, and live for every Alaya team.
+          Every person in the room has a question or an answer. Now you can hear all of them, not just the loudest. Polls, quizzes, tests and surveys, free for every Alaya team.
         </motion.p>
 
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.7, delay: 0.8, ease: [0.16, 1, 0.3, 1] }}
-          className="mt-12 flex flex-col items-center gap-4 sm:flex-row sm:gap-5"
+          transition={{ duration: 0.7, delay: 0.8, ease: EASE }}
+          className="order-2 mt-5 flex w-full flex-col items-center gap-2.5 sm:order-none sm:mt-12 sm:w-auto sm:flex-row sm:gap-5"
         >
-          <PrimaryCta to="/decks">
+          <PrimaryCta to="/decks" className="w-full justify-center sm:w-auto">
             Start Live Poll
           </PrimaryCta>
           <a
             href="#how"
-            className="group inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/5 px-7 py-4 text-base font-medium text-white backdrop-blur-md transition-all hover:scale-[1.02] hover:border-white/40 hover:bg-white/10"
+            className="group inline-flex w-full items-center justify-center gap-2 rounded-full border border-white/20 bg-white/5 px-7 py-4 text-base font-medium text-white backdrop-blur-md transition-all hover:scale-[1.02] hover:border-white/40 hover:bg-white/10 sm:w-auto"
           >
             See how it works
           </a>
+        </motion.div>
+
+        <JoinCodeBox className="order-1 sm:order-none" />
+
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.7, delay: 1.0 }}
+          className="order-3 mt-5 lg:hidden sm:order-none"
+        >
+          <Link to="/guide" className="inline-flex items-center gap-1.5 text-sm text-white/75 transition hover:text-white">
+            <BookOpen className="size-4" />
+            First time hosting? <span className="font-semibold text-hot-pink">Read the User Guide</span>
+          </Link>
         </motion.div>
 
         <motion.p
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={{ duration: 0.7, delay: 1.0 }}
-          className="mt-7 text-xs font-light tracking-wide text-white/60"
+          className="order-4 mt-2.5 text-xs font-light tracking-wide text-white/60 sm:order-none sm:mt-6"
         >
           No signup required · Start your first poll in 30 seconds
         </motion.p>
 
-        <HeroMockup />
+        <HeroMockup className="order-5 sm:order-none" />
       </div>
 
       {/* Gradient fade — shader bottom already blends to #000079; this overlay seals the join */}
@@ -327,13 +348,59 @@ const MCQ_OPTIONS = [
   { label: 'Adaptive',      pct: 12, color: 'bg-golden-sun'  },
 ]
 
-function HeroMockup() {
+/* ── "Got a code?" — joins straight from the home page ─────────────────────
+   Sends people to the Join page with the code filled in, where they add
+   their name and go. An empty box just opens the Join page. */
+function JoinCodeBox({ className }: { className?: string }) {
+  const navigate = useNavigate()
+  const [code, setCode] = useState('')
+  return (
+    <motion.form
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.7, delay: 0.9, ease: EASE }}
+      onSubmit={e => { e.preventDefault(); navigate(code ? `/join?code=${code}` : '/join') }}
+      className={cn(
+        'mt-7 flex w-full flex-col items-stretch gap-2.5 rounded-2xl border border-white/15 bg-white/[0.07] p-4 backdrop-blur-md',
+        'sm:mt-8 sm:w-auto sm:flex-row sm:items-center sm:gap-3.5 sm:rounded-full sm:py-1.5 sm:pl-5 sm:pr-1.5',
+        className,
+      )}
+    >
+      <label htmlFor="home-join-code" className="flex items-center justify-center gap-2 text-[15px] font-medium text-white sm:text-sm sm:font-normal sm:text-white/80">
+        <Smartphone className="size-4 text-sky-blue" />
+        Got a code?
+      </label>
+      <div className="flex items-center gap-2">
+        <input
+          id="home-join-code"
+          value={code}
+          onChange={e => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6))}
+          placeholder="Enter code"
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="characters"
+          spellCheck={false}
+          enterKeyHint="go"
+          className="min-w-0 flex-1 rounded-full border border-white/15 bg-black/25 px-4 py-3 text-center text-[17px] font-semibold uppercase tracking-[0.22em] text-white outline-none transition placeholder:font-normal placeholder:normal-case placeholder:tracking-[0.06em] placeholder:text-white/40 focus:border-sky-blue/70 sm:w-40 sm:flex-none sm:py-2 sm:text-[15px]"
+        />
+        <button
+          type="submit"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-sky-blue px-5 py-3 text-[15px] font-semibold text-white transition hover:brightness-110 focus:outline-none focus:ring-2 focus:ring-white/40 sm:px-4 sm:py-2.5 sm:text-sm"
+        >
+          Join <ArrowRight className="size-4" />
+        </button>
+      </div>
+    </motion.form>
+  )
+}
+
+function HeroMockup({ className }: { className?: string }) {
   return (
     <motion.div
       initial={{ opacity: 0, y: 36 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.9, delay: 1.2, ease: [0.16, 1, 0.3, 1] }}
-      className="relative mx-auto mt-16 w-full max-w-xl"
+      transition={{ duration: 0.9, delay: 1.2, ease: EASE }}
+      className={cn('relative mx-auto mt-10 w-full max-w-xl sm:mt-16', className)}
       style={{ perspective: '1200px' }}
     >
       {/* Glow beneath the card */}
@@ -341,7 +408,7 @@ function HeroMockup() {
 
       {/* Tilted card */}
       <div
-        className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#06060f]/85 p-6 shadow-[0_32px_64px_-16px_rgba(0,0,0,0.6)] backdrop-blur-xl"
+        className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#06060f]/85 p-5 shadow-[0_32px_64px_-16px_rgba(0,0,0,0.6)] backdrop-blur-xl sm:p-6"
         style={{ transform: 'rotateX(7deg)', transformOrigin: 'bottom center' }}
       >
         {/* Top bar */}
@@ -642,7 +709,7 @@ const STEPS = [
   {
     number:    '01',
     title:     'Build your session',
-    body:      'Add your content — upload HTML slides, drop in a PDF or start from a blank canvas. Then sprinkle in question slides wherever you want the room to respond.',
+    body:      'Upload your slides (PDF, images, HTML or video) or start blank. Add questions anywhere you want the room to respond.',
     color:     'text-sky-blue',
     bg:        'bg-sky-blue/10',
     border:    'border-sky-blue/20',
@@ -650,8 +717,8 @@ const STEPS = [
   },
   {
     number:    '02',
-    title:     'Audience scans & joins',
-    body:      'Show the QR code or 6-character code on screen. Anyone with a phone can join in seconds — no app download, no account.',
+    title:     'Everyone joins on their phone',
+    body:      'Show the QR code or 6-letter code on screen. People join in seconds. No app to download, no account.',
     color:     'text-hot-pink',
     bg:        'bg-hot-pink/10',
     border:    'border-hot-pink/20',
@@ -659,8 +726,8 @@ const STEPS = [
   },
   {
     number:    '03',
-    title:     'Results update live',
-    body:      'Votes, words, and answers stream in as people respond. Reveal results whenever you\'re ready — the whole room reacts together.',
+    title:     'Results appear live',
+    body:      'Answers appear on screen as people respond. Show them when you’re ready, then download everything afterwards.',
     color:     'text-fresh-green',
     bg:        'bg-fresh-green/10',
     border:    'border-fresh-green/20',
@@ -685,7 +752,7 @@ function StepCard({ step, delay }: { step: typeof STEPS[0]; delay: number }) {
         setSpot({ x: e.clientX - rect.left, y: e.clientY - rect.top })
       }}
       onMouseLeave={() => setSpot(null)}
-      className={`relative overflow-hidden rounded-2xl border ${step.border} ${step.bg} p-8`}
+      className={`relative overflow-hidden rounded-2xl border ${step.border} ${step.bg} p-6 sm:p-8`}
     >
       {spot && (
         <div
@@ -696,7 +763,7 @@ function StepCard({ step, delay }: { step: typeof STEPS[0]; delay: number }) {
           }}
         />
       )}
-      <span className={`mb-5 block font-mono text-4xl font-bold ${step.color} opacity-40`}>
+      <span className={`mb-3 block font-mono text-3xl font-bold sm:mb-5 sm:text-4xl ${step.color} opacity-40`}>
         {step.number}
       </span>
       <h3 className="mb-3 text-xl font-semibold text-white">{step.title}</h3>
@@ -707,23 +774,23 @@ function StepCard({ step, delay }: { step: typeof STEPS[0]; delay: number }) {
 
 function HowItWorks() {
   return (
-    <section id="how" className="relative z-10 mx-auto max-w-6xl px-6 py-28 sm:px-10">
+    <section id="how" className="relative z-10 mx-auto max-w-6xl scroll-mt-20 px-5 pb-16 pt-20 sm:px-10 sm:pb-24 sm:pt-28">
       <motion.div
         initial={{ opacity: 0, y: 20 }}
         whileInView={{ opacity: 1, y: 0 }}
         viewport={{ once: true, margin: '-80px' }}
         transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
-        className="mb-16 text-center"
+        className="mb-10 text-center sm:mb-16"
       >
         <span className="mb-4 inline-block rounded-full border border-white/15 bg-white/5 px-4 py-1.5 text-xs font-medium uppercase tracking-wider text-white/50">
           How it works
         </span>
-        <h2 className="text-4xl font-semibold tracking-tight text-white sm:text-5xl">
-          From zero to live poll<br />in under a minute
+        <h2 className="text-balance text-[2rem] font-semibold leading-tight tracking-tight text-white sm:text-5xl">
+          From zero to live poll in under a minute
         </h2>
       </motion.div>
 
-      <div className="grid gap-6 md:grid-cols-3">
+      <div className="grid gap-3 sm:gap-6 md:grid-cols-3">
         {STEPS.map((step, i) => (
           <StepCard key={step.number} step={step} delay={i * 0.1} />
         ))}
@@ -733,137 +800,266 @@ function HowItWorks() {
 }
 
 /* ─────────────────────────────────────────────────────────────────────────
-   Features — bento grid (large word cloud left, 3 small tiles right)
+   What you can run — one card for each kind of activity, each tagged with
+   when it happens (before, during or after the show)
    ───────────────────────────────────────────────────────────────────────── */
 
 const CLOUD_WORDS = [
-  { text: 'trust',         size: 'text-3xl',  color: 'text-hot-pink',    delay: 0.0,  rotate: '-rotate-1' },
-  { text: 'empathy',       size: 'text-2xl',  color: 'text-fresh-green', delay: 0.15, rotate: 'rotate-1'  },
-  { text: 'vision',        size: 'text-xl',   color: 'text-sky-blue',    delay: 0.3,  rotate: '-rotate-2' },
-  { text: 'courage',       size: 'text-base', color: 'text-golden-sun',  delay: 0.45, rotate: 'rotate-0'  },
-  { text: 'communication', size: 'text-sm',   color: 'text-sky-blue',    delay: 0.6,  rotate: 'rotate-1'  },
-  { text: 'growth',        size: 'text-xl',   color: 'text-hot-pink',    delay: 0.75, rotate: '-rotate-1' },
-  { text: 'inspire',       size: 'text-2xl',  color: 'text-sky-blue',    delay: 0.9,  rotate: 'rotate-2'  },
-  { text: 'listen',        size: 'text-sm',   color: 'text-fresh-green', delay: 1.05, rotate: '-rotate-2' },
-  { text: 'impact',        size: 'text-lg',   color: 'text-golden-sun',  delay: 1.2,  rotate: 'rotate-1'  },
-  { text: 'purpose',       size: 'text-base', color: 'text-hot-pink',    delay: 1.35, rotate: '-rotate-1' },
-  { text: 'resilience',    size: 'text-xs',   color: 'text-sky-blue',    delay: 1.5,  rotate: 'rotate-0'  },
-  { text: 'clarity',       size: 'text-lg',   color: 'text-fresh-green', delay: 1.65, rotate: 'rotate-2'  },
+  { text: 'trust',   size: 'text-[28px]', color: 'text-hot-pink',    delay: 0.0,  rotate: '-rotate-1' },
+  { text: 'empathy', size: 'text-[21px]', color: 'text-fresh-green', delay: 0.15, rotate: 'rotate-1'  },
+  { text: 'vision',  size: 'text-[17px]', color: 'text-sky-blue',    delay: 0.3,  rotate: '-rotate-2' },
+  { text: 'courage', size: 'text-sm',     color: 'text-golden-sun',  delay: 0.45, rotate: 'rotate-0'  },
+  { text: 'inspire', size: 'text-[23px]', color: 'text-sky-blue',    delay: 0.6,  rotate: 'rotate-2'  },
+  { text: 'listen',  size: 'text-[13px]', color: 'text-fresh-green', delay: 0.75, rotate: '-rotate-2' },
+  { text: 'growth',  size: 'text-lg',     color: 'text-hot-pink',    delay: 0.9,  rotate: '-rotate-1' },
+  { text: 'impact',  size: 'text-[15px]', color: 'text-golden-sun',  delay: 1.05, rotate: 'rotate-1'  },
+  { text: 'clarity', size: 'text-base',   color: 'text-fresh-green', delay: 1.2,  rotate: 'rotate-2'  },
 ]
 
-const SMALL_FEATURES = [
-  {
-    icon:   <BarChart2 className="size-5" />,
-    title:  'Live results, zero lag',
-    body:   'Responses appear on screen the moment the audience submits. No refresh. No delay.',
-    color:  'text-hot-pink',
-    bg:     'bg-hot-pink/10',
-    border: 'border-hot-pink/20',
-  },
-  {
-    icon:   <QrCode className="size-5" />,
-    title:  'No audience cap, ever',
-    body:   '10 people or 500 — everyone joins the same way, instantly.',
-    color:  'text-sky-blue',
-    bg:     'bg-sky-blue/10',
-    border: 'border-sky-blue/20',
-  },
-  {
-    icon:   <FileImage className="size-5" />,
-    title:  'Any slide, any format',
-    body:   'PDFs, HTML decks, videos — or build from scratch. Import once, present anywhere.',
-    color:  'text-golden-sun',
-    bg:     'bg-golden-sun/10',
-    border: 'border-golden-sun/20',
-  },
+const POLL_TYPES = ['Multiple choice', 'Word cloud', 'Open answer', 'Rating', 'Ranking']
+
+const LEADERS = [
+  { name: 'Priya', pts: '2,840', medal: 'bg-golden-sun' },
+  { name: 'Tom',   pts: '2,610', medal: 'bg-[#d6d6e6]' },
+  { name: 'Sam',   pts: '2,390', medal: 'bg-[#e0a060]' },
 ]
 
-function Features() {
+const GROUPS = [
+  { name: 'Sydney team',   answered: 14, dot: 'bg-fresh-green' },
+  { name: 'Brisbane team', answered: 9,  dot: 'bg-sky-blue' },
+]
+
+const RESULT_ROWS = [
+  ['People',        '14',  '9'],
+  ['Test average',  '82%', '76%'],
+  ['Survey rating', '4.6', '4.4'],
+]
+
+const TONES = {
+  green: { border: 'border-fresh-green/20', icon: 'bg-fresh-green/10 text-fresh-green' },
+  gold:  { border: 'border-golden-sun/25',  icon: 'bg-golden-sun/10 text-golden-sun' },
+  sky:   { border: 'border-sky-blue/20',    icon: 'bg-sky-blue/10 text-sky-blue' },
+  pink:  { border: 'border-hot-pink/20',    icon: 'bg-hot-pink/10 text-hot-pink' },
+  white: { border: 'border-white/15',       icon: 'bg-white/10 text-white' },
+} as const
+
+/** A card: icon + when-tag, title, short text, then a small picture of the
+ *  feature. Wide cards put the picture beside the text instead of below it. */
+function RunCard({ tone, icon, when, title, body, aside, delay = 0, children }: {
+  tone: keyof typeof TONES
+  icon: React.ReactNode
+  when: string
+  title: string
+  body: string
+  aside?: React.ReactNode
+  delay?: number
+  children?: React.ReactNode
+}) {
+  const text = (
+    <>
+      <div className="mb-4 flex items-center justify-between">
+        <span className={cn('inline-flex rounded-xl p-2.5', TONES[tone].icon)}>{icon}</span>
+        <span className="rounded-full border border-white/12 px-2.5 py-0.5 text-[11px] font-medium tracking-wide text-white/55">{when}</span>
+      </div>
+      <h3 className="mb-1.5 text-lg font-semibold text-white">{title}</h3>
+      <p className="text-sm font-light leading-relaxed text-white/60">{body}</p>
+      {children && <div className="mt-auto pt-5">{children}</div>}
+    </>
+  )
   return (
-    <section id="features" className="relative z-10 mx-auto max-w-6xl px-6 pb-28 sm:px-10">
+    <motion.div
+      initial={{ opacity: 0, y: 24 }}
+      whileInView={{ opacity: 1, y: 0 }}
+      viewport={{ once: true, margin: '-60px' }}
+      transition={{ duration: 0.55, delay, ease: EASE }}
+      className={cn(
+        'relative flex flex-col overflow-hidden rounded-2xl border bg-white/[0.045] p-5 backdrop-blur-sm sm:p-6',
+        TONES[tone].border,
+        aside && 'md:col-span-2',
+      )}
+    >
+      {aside ? (
+        <div className="grid h-full gap-5 sm:grid-cols-[1fr_1.1fr] sm:gap-7">
+          <div className="flex flex-col">{text}</div>
+          <div className="flex flex-col justify-center">{aside}</div>
+        </div>
+      ) : text}
+    </motion.div>
+  )
+}
+
+/** The dark inset panel the small feature pictures sit in */
+function MiniPanel({ children }: { children: React.ReactNode }) {
+  return <div className="rounded-xl border border-white/[0.08] bg-black/20 p-3.5">{children}</div>
+}
+
+function WhatYouCanRun() {
+  return (
+    <section id="run" className="relative z-10 mx-auto max-w-6xl scroll-mt-20 px-5 pb-20 pt-6 sm:px-10 sm:pb-28">
       <motion.div
         initial={{ opacity: 0, y: 20 }}
         whileInView={{ opacity: 1, y: 0 }}
         viewport={{ once: true, margin: '-80px' }}
-        transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
-        className="mb-16 text-center"
+        transition={{ duration: 0.6, ease: EASE }}
+        className="mb-8 text-center sm:mb-14"
       >
         <span className="mb-4 inline-block rounded-full border border-white/15 bg-white/5 px-4 py-1.5 text-xs font-medium uppercase tracking-wider text-white/50">
-          Features
+          What you can run
         </span>
-        <h2 className="text-4xl font-semibold tracking-tight text-white sm:text-5xl">
-          Everything you need.<br />Nothing you don't.
+        <h2 className="text-balance text-[2rem] font-semibold leading-tight tracking-tight text-white sm:text-5xl">
+          One app for the whole session
         </h2>
+        <p className="mx-auto mt-3 max-w-xl text-[15px] font-light text-white/60 sm:mt-4 sm:text-lg">
+          Before the show, during it and after it.
+        </p>
       </motion.div>
 
-      {/* Bento grid — large left, 3 stacked right */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
+      <div className="grid grid-cols-1 gap-3 sm:gap-4 md:grid-cols-2 lg:grid-cols-3">
+        <RunCard
+          tone="green" icon={<BarChart2 className="size-5" />} when="During" title="Live polls"
+          body="Ask a question on the big screen and watch the answers come in. Put them between any of your slides."
+          aside={
+            <div className="flex min-h-[170px] flex-wrap content-center items-center justify-center gap-x-4 gap-y-1.5 rounded-xl bg-black/20 p-4">
+              <p className="mb-1 w-full text-center text-[11px] font-light text-white/35">“What does leadership mean to you?”</p>
+              {CLOUD_WORDS.map(w => (
+                <motion.span
+                  key={w.text}
+                  initial={{ opacity: 0, scale: 0.5 }}
+                  whileInView={{ opacity: 0.9, scale: 1 }}
+                  viewport={{ once: true }}
+                  transition={{ duration: 0.45, delay: w.delay, ease: EASE }}
+                  className={cn('inline-block font-bold leading-tight', w.size, w.color, w.rotate)}
+                >
+                  {w.text}
+                </motion.span>
+              ))}
+            </div>
+          }
+        >
+          <div className="flex flex-wrap gap-1.5">
+            {POLL_TYPES.map(t => (
+              <span key={t} className="rounded-full border border-white/10 bg-white/[0.07] px-3 py-1 text-xs text-white/75">{t}</span>
+            ))}
+          </div>
+        </RunCard>
 
-        {/* Large tile — word cloud demo */}
+        <RunCard
+          tone="gold" icon={<Trophy className="size-5" />} when="During" title="Live quiz" delay={0.08}
+          body="Mark the right answer and it scores points. Faster answers score more, and a leaderboard shows the winners."
+        >
+          <div className="flex flex-col gap-1.5">
+            {LEADERS.map((r, i) => (
+              <div key={r.name} className={cn('flex items-center gap-2.5 rounded-xl border px-3 py-2 text-[13px] text-white', i === 0 ? 'border-golden-sun/45 bg-golden-sun/[0.08]' : 'border-white/[0.06] bg-white/5')}>
+                <span className={cn('inline-flex size-[22px] items-center justify-center rounded-full text-[11px] font-bold text-midnight-sky-900', r.medal)}>{i + 1}</span>
+                {r.name}
+                <span className="ml-auto tabular-nums text-white/65">{r.pts}</span>
+              </div>
+            ))}
+          </div>
+        </RunCard>
+
+        <RunCard
+          tone="sky" icon={<ClipboardCheck className="size-5" />} when="During" title="Self-paced test"
+          body="Everyone works through it on their own phone, against a timer. Marked for you, with a leaderboard and answer review."
+        >
+          <MiniPanel>
+            <div className="flex justify-between text-xs text-white/60">
+              <span>Question 7 of 24</span>
+              <span className="font-semibold tabular-nums text-golden-sun">18:42 left</span>
+            </div>
+            <div className="mb-2.5 mt-2 h-[5px] overflow-hidden rounded-full bg-white/10"><div className="h-full w-[29%] bg-fresh-green" /></div>
+            <div className="rounded-lg border border-fresh-green bg-fresh-green/[0.12] px-2.5 py-1.5 text-[12.5px] text-white">Check the client’s ID</div>
+            <div className="mt-1.5 rounded-lg border border-white/12 px-2.5 py-1.5 text-[12.5px] text-white/75">Order the valuation</div>
+          </MiniPanel>
+        </RunCard>
+
+        <RunCard
+          tone="pink" icon={<ClipboardList className="size-5" />} when="During or after" title="Survey" delay={0.08}
+          body="Collect feedback in the room or with a link afterwards. Anonymous by default, with must-answer questions."
+        >
+          <MiniPanel>
+            <div className="flex items-center justify-between gap-2 text-[12.5px] text-white/80">
+              How useful was today?
+              <span className="whitespace-nowrap rounded-full border border-hot-pink/40 px-1.5 py-px text-[10px] text-hot-pink">Must answer</span>
+            </div>
+            <div className="mb-2.5 mt-1.5 flex gap-1">
+              {[0, 1, 2, 3, 4].map(i => (
+                <Star key={i} className={cn('size-4', i < 4 ? 'fill-golden-sun text-golden-sun' : 'fill-white/15 text-transparent')} />
+              ))}
+            </div>
+            <div className="text-[12.5px] text-white/80">Anything we could do better?</div>
+            <div className="mt-1.5 rounded-lg border border-white/12 px-2.5 py-1.5 text-xs text-white/35">Type your answer…</div>
+          </MiniPanel>
+        </RunCard>
+
+        <RunCard
+          tone="sky" icon={<Send className="size-5" />} when="Before" title="Share before the show" delay={0.16}
+          body="Send a link so people answer before the session, group by group. Their answers are waiting when you start."
+        >
+          <div className="flex items-center gap-2 rounded-lg border border-sky-blue/30 bg-sky-blue/10 px-2.5 py-2 text-xs text-white/80">
+            <Link2 className="size-3.5 shrink-0 text-sky-blue" />
+            <span className="truncate">alaya-pulse.web.app/p/K7M2QP</span>
+            <span className="ml-auto text-[11px] font-semibold text-sky-blue">Copy</span>
+          </div>
+          {GROUPS.map(g => (
+            <div key={g.name} className="mt-2 flex items-center gap-2 text-[12.5px] text-white/80">
+              <span className={cn('size-2 rounded-full', g.dot)} />
+              {g.name}
+              <span className="ml-auto text-xs text-white/50">{g.answered} answered</span>
+            </div>
+          ))}
+        </RunCard>
+
+        <RunCard
+          tone="white" icon={<Table2 className="size-5" />} when="After" title="Results you can use"
+          body="See every answer by session and by group, and who took part. Download to Word or Excel to share with your team."
+          aside={
+            <MiniPanel>
+              <table className="w-full border-collapse text-[12.5px] text-white">
+                <thead>
+                  <tr>
+                    <th />
+                    <th className="px-2 pb-2 text-right text-[11.5px] font-medium text-white/50">Sydney</th>
+                    <th className="pb-2 pl-2 text-right text-[11.5px] font-medium text-white/50">Brisbane</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {RESULT_ROWS.map(([label, a, b]) => (
+                    <tr key={label} className="border-t border-white/[0.07]">
+                      <td className="py-1.5 text-white/70">{label}</td>
+                      <td className="px-2 py-1.5 text-right tabular-nums">{a}</td>
+                      <td className="py-1.5 pl-2 text-right tabular-nums">{b}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="mt-3 flex gap-2">
+                {['Word', 'Excel'].map(f => (
+                  <span key={f} className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 px-2.5 py-1.5 text-xs font-medium text-white">
+                    <FileDown className="size-3.5" /> {f}
+                  </span>
+                ))}
+              </div>
+            </MiniPanel>
+          }
+        />
+
+        {/* Proof: the biggest live rehearsal (2026-09-22) */}
         <motion.div
           initial={{ opacity: 0, y: 24 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, margin: '-60px' }}
-          transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
-          className="relative flex min-h-[380px] flex-col overflow-hidden rounded-2xl border border-fresh-green/20 bg-fresh-green/5 p-8 lg:col-span-3 lg:row-span-3"
+          transition={{ duration: 0.55, delay: 0.08, ease: EASE }}
+          className="relative flex flex-col items-center justify-center overflow-hidden rounded-2xl border border-hot-pink/25 bg-gradient-to-br from-hot-pink/12 to-sky-blue/[0.08] p-6 text-center md:col-span-2 lg:col-span-1"
         >
-          {/* Soft glow */}
-          <div aria-hidden className="pointer-events-none absolute -bottom-16 -right-16 size-56 rounded-full bg-fresh-green/10 blur-3xl" />
-
-          {/* Live badge */}
-          <span className="mb-5 inline-flex w-fit items-center gap-2 rounded-full border border-fresh-green/25 bg-fresh-green/10 px-3 py-1 text-xs font-medium text-fresh-green">
-            <span className="size-1.5 animate-pulse rounded-full bg-fresh-green" />
-            Live word cloud
+          <span className="bg-gradient-to-r from-hot-pink via-fresh-green to-sky-blue bg-clip-text text-6xl font-bold leading-none tracking-tighter text-transparent sm:text-7xl">
+            320
           </span>
-
-          {/* Fake slide prompt */}
-          <p className="mb-2 text-center text-xs font-light tracking-wide text-white/30">
-            "What does leadership mean to you?"
+          <span className="mb-2.5 mt-1.5 text-base font-semibold text-white">phones at once</span>
+          <p className="max-w-xs text-sm font-light leading-relaxed text-white/60">
+            Tested live with a full room. Everyone joins the same way: scan, tap, answer.
           </p>
-
-          {/* Word cloud */}
-          <div className="flex flex-1 flex-wrap content-center items-center justify-center gap-x-5 gap-y-3 py-4">
-            {CLOUD_WORDS.map((w) => (
-              <motion.span
-                key={w.text}
-                initial={{ opacity: 0, scale: 0.5 }}
-                whileInView={{ opacity: 0.9, scale: 1 }}
-                viewport={{ once: true }}
-                transition={{ duration: 0.45, delay: w.delay, ease: [0.16, 1, 0.3, 1] }}
-                className={`inline-block font-bold ${w.size} ${w.color} ${w.rotate}`}
-              >
-                {w.text}
-              </motion.span>
-            ))}
-          </div>
-
-          {/* Description */}
-          <div className="mt-4">
-            <h3 className="mb-2 text-xl font-semibold text-white">4 ways to engage</h3>
-            <p className="max-w-sm text-sm font-light leading-relaxed text-white/60">
-              Word clouds, multiple choice, open-ended responses, and star ratings — mix them between any slides for live audience interaction.
-            </p>
-          </div>
         </motion.div>
-
-        {/* 3 small tiles — stacked on the right */}
-        {SMALL_FEATURES.map((f, i) => (
-          <motion.div
-            key={f.title}
-            initial={{ opacity: 0, x: 20 }}
-            whileInView={{ opacity: 1, x: 0 }}
-            viewport={{ once: true, margin: '-60px' }}
-            transition={{ duration: 0.5, delay: i * 0.1, ease: [0.16, 1, 0.3, 1] }}
-            className={`relative rounded-2xl border ${f.border} bg-white/5 p-6 backdrop-blur-sm lg:col-span-2`}
-          >
-            <div className={`mb-4 inline-flex rounded-xl ${f.bg} p-2.5 ${f.color}`}>
-              {f.icon}
-            </div>
-            <h3 className="mb-2 text-base font-semibold text-white">{f.title}</h3>
-            <p className="text-sm font-light leading-relaxed text-white/55">{f.body}</p>
-          </motion.div>
-        ))}
-
       </div>
 
       {/* Bottom CTA */}
@@ -871,12 +1067,12 @@ function Features() {
         initial={{ opacity: 0, y: 16 }}
         whileInView={{ opacity: 1, y: 0 }}
         viewport={{ once: true }}
-        transition={{ duration: 0.6, delay: 0.3, ease: [0.16, 1, 0.3, 1] }}
-        className="mt-16 flex flex-col items-center gap-4 text-center"
+        transition={{ duration: 0.6, delay: 0.3, ease: EASE }}
+        className="mt-16 flex flex-col items-center gap-4 text-center sm:mt-20"
       >
-        <p className="text-lg font-light text-white/60">Ready to run your next session?</p>
-        <PrimaryCta to="/decks">
-          Create a Live Poll now
+        <p className="text-base font-light text-white/60 sm:text-lg">Ready to run your next session?</p>
+        <PrimaryCta to="/decks" className="w-full justify-center sm:w-auto">
+          Go to My Decks
         </PrimaryCta>
       </motion.div>
     </section>
@@ -887,11 +1083,11 @@ function Features() {
    Shared CTA button
    ───────────────────────────────────────────────────────────────────────── */
 
-function PrimaryCta({ to, children }: { to: string; children: React.ReactNode }) {
+function PrimaryCta({ to, className, children }: { to: string; className?: string; children: React.ReactNode }) {
   return (
     <Link
       to={to}
-      className="group relative inline-flex items-center gap-2 overflow-hidden rounded-full bg-hot-pink px-8 py-4 text-base font-medium text-white shadow-[0_0_32px_-8px] shadow-hot-pink/60 transition-all hover:scale-[1.02] hover:shadow-[0_0_48px_-4px] hover:shadow-hot-pink/80 focus:outline-none focus:ring-2 focus:ring-white/40"
+      className={cn('group relative inline-flex items-center gap-2 overflow-hidden rounded-full bg-hot-pink px-8 py-4 text-base font-medium text-white shadow-[0_0_32px_-8px] shadow-hot-pink/60 transition-all hover:scale-[1.02] hover:shadow-[0_0_48px_-4px] hover:shadow-hot-pink/80 focus:outline-none focus:ring-2 focus:ring-white/40', className)}
     >
       <span
         aria-hidden
@@ -936,19 +1132,20 @@ function FooterStrip() {
   return (
     <footer className="relative z-10 border-t border-white/10">
       {/* Main footer row — logo + links */}
-      <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-8 sm:px-10">
+      <div className="mx-auto flex max-w-7xl flex-col items-start gap-5 px-5 py-8 sm:px-10 md:flex-row md:items-center md:justify-between">
         <Link to="/"><AlayaMark className="text-white" /></Link>
-        <nav className="hidden items-center gap-6 text-sm font-light text-white/55 sm:flex">
+        {/* Two columns on phones, one row from md up */}
+        <nav className="grid grid-cols-2 gap-x-8 gap-y-3 text-sm font-light text-white/60 md:flex md:items-center md:gap-6">
           <a href="#how"    className="transition hover:text-white">How it works</a>
-          <a href="#features" className="transition hover:text-white">Features</a>
+          <a href="#run"    className="transition hover:text-white">What you can run</a>
           <Link to="/join"  className="transition hover:text-white">Join a session</Link>
-          <Link to="/decks" className="transition hover:text-white">Create a session</Link>
-          <Link to="/guide" className="transition hover:text-white">User guide</Link>
+          <Link to="/decks" className="transition hover:text-white">My Decks</Link>
+          <Link to="/guide" className="transition hover:text-white">User Guide</Link>
         </nav>
       </div>
       {/* Copyright strip */}
       <div className="border-t border-white/5">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-4 text-[11px] font-light text-white/40 sm:px-10">
+        <div className="mx-auto flex max-w-7xl flex-col gap-1 px-5 py-4 text-[11px] font-light text-white/40 sm:flex-row sm:items-center sm:justify-between sm:px-10">
           <span>Built by Alaya · for teams that lead</span>
           <span>© 2026 Alaya</span>
         </div>
