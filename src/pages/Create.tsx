@@ -2284,6 +2284,12 @@ export default function Create() {
     </>
   )
 
+  // Notes that pop up: under the top bar on a laptop; on a phone just above
+  // the bottom buttons, so they don't cover the slide you're looking at
+  const toastAt = isPhone
+    ? 'bottom-[calc(max(env(safe-area-inset-bottom),12px)+76px)] w-[calc(100vw-24px)] max-w-none rounded-2xl'
+    : 'top-16'
+
   return (
     <div className={cn('flex flex-col overflow-hidden bg-white', isPhone ? 'h-dvh' : 'h-screen')}>
 
@@ -2613,7 +2619,7 @@ export default function Create() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -10 }}
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="absolute left-1/2 top-16 z-40 flex -translate-x-1/2 items-center gap-3 rounded-full border border-fresh-green/30 bg-white px-4 py-2 shadow-[0_8px_24px_-8px_rgba(0,0,121,0.18)]"
+            className={cn("absolute left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-full border border-fresh-green/30 bg-white px-4 py-2 shadow-[0_8px_24px_-8px_rgba(0,0,121,0.18)]", toastAt)}
           >
             <span className="flex size-2 shrink-0 rounded-full bg-fresh-green" />
             <span className="text-xs font-medium text-midnight-sky-700">
@@ -2644,7 +2650,7 @@ export default function Create() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -10 }}
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="absolute left-1/2 top-16 z-40 flex w-max max-w-[min(92vw,46rem)] -translate-x-1/2 items-center gap-3 rounded-2xl border border-golden-sun/30 bg-white px-4 py-2 shadow-[0_8px_24px_-8px_rgba(0,0,121,0.18)]"
+            className={cn("absolute left-1/2 z-40 flex w-max max-w-[min(92vw,46rem)] -translate-x-1/2 items-center gap-3 rounded-2xl border border-golden-sun/30 bg-white px-4 py-2 shadow-[0_8px_24px_-8px_rgba(0,0,121,0.18)]", toastAt)}
           >
             <Trophy className="size-3.5 shrink-0 text-golden-sun" />
             {quizOnToast === 'auto' || quizOnToast === 'on' ? (
@@ -2725,7 +2731,7 @@ export default function Create() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -10 }}
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="absolute left-1/2 top-16 z-40 flex max-w-[min(92vw,560px)] -translate-x-1/2 items-center gap-3 rounded-full border border-golden-sun/40 bg-white px-4 py-2 shadow-[0_8px_24px_-8px_rgba(0,0,121,0.18)]"
+            className={cn("absolute left-1/2 z-40 flex max-w-[min(92vw,560px)] -translate-x-1/2 items-center gap-3 rounded-full border border-golden-sun/40 bg-white px-4 py-2 shadow-[0_8px_24px_-8px_rgba(0,0,121,0.18)]", toastAt)}
           >
             <ClipboardCheck className="size-3.5 shrink-0 text-golden-sun" />
             <span className="text-xs font-medium text-midnight-sky-700">{testToast}</span>
@@ -2748,18 +2754,20 @@ export default function Create() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -10 }}
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="absolute left-1/2 top-16 z-40 flex -translate-x-1/2 items-center gap-3 rounded-full border border-fresh-green/30 bg-white px-4 py-2 shadow-[0_8px_24px_-8px_rgba(0,0,121,0.18)]"
+            className={cn("absolute left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-full border border-fresh-green/30 bg-white px-4 py-2 shadow-[0_8px_24px_-8px_rgba(0,0,121,0.18)]", toastAt)}
           >
             <span className="flex size-2 shrink-0 rounded-full bg-fresh-green" />
             <span className="text-xs font-medium text-midnight-sky-700">
               {csvImportToast.message ?? `${csvImportToast.count} question${csvImportToast.count !== 1 ? 's' : ''} added to the end of your deck`}
             </span>
-            <button
-              onClick={() => { setShowSorter(true); setCsvImportToast(null) }}
-              className="rounded-full bg-midnight-sky-100 px-2.5 py-1 text-[11px] font-semibold text-midnight-sky-700 transition hover:bg-midnight-sky-200"
-            >
-              Open Slide Overview
-            </button>
+            {!isPhone && (
+              <button
+                onClick={() => { setShowSorter(true); setCsvImportToast(null) }}
+                className="rounded-full bg-midnight-sky-100 px-2.5 py-1 text-[11px] font-semibold text-midnight-sky-700 transition hover:bg-midnight-sky-200"
+              >
+                Open Slide Overview
+              </button>
+            )}
             <button
               onClick={() => setCsvImportToast(null)}
               className="rounded-full p-0.5 text-midnight-sky-400 transition hover:bg-midnight-sky-100 hover:text-midnight-sky-700"
@@ -3125,6 +3133,7 @@ function CsvImportModal({ onClose, onImport, destination = 'live', hasTest = fal
   hasTest?: boolean
   hasSurvey?: boolean
 }) {
+  const phone = useIsPhone()
   const [parseResult, setParseResult] = useState<CsvParseResult | null>(null)
   const [dest, setDest] = useState<'live' | BlockKind | null>(destination === 'ask' ? null : destination)
   const [dragOver, setDragOver]       = useState(false)
@@ -3146,26 +3155,28 @@ function CsvImportModal({ onClose, onImport, destination = 'live', hasTest = fal
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+    <div className={cn('fixed inset-0 z-50 flex justify-center bg-black/50', phone ? 'items-end' : 'items-center p-4')}>
       <motion.div
-        initial={{ opacity: 0, scale: 0.97 }}
-        animate={{ opacity: 1, scale: 1 }}
-        exit={{ opacity: 0, scale: 0.97 }}
-        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-        className="flex w-full max-w-lg flex-col rounded-2xl bg-white shadow-2xl"
-        style={{ maxHeight: 'calc(100vh - 48px)' }}
+        {...(phone
+          ? { initial: { y: '100%' }, animate: { y: 0 }, exit: { y: '100%' }, transition: { duration: 0.3, ease: [0.16, 1, 0.3, 1] } }
+          : { initial: { opacity: 0, scale: 0.97 }, animate: { opacity: 1, scale: 1 }, exit: { opacity: 0, scale: 0.97 }, transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] } })}
+        role="dialog" aria-modal="true" aria-label="Import questions"
+        // On a phone: a sheet from the bottom, its buttons always on the screen
+        className={phone ? 'flex max-h-[92dvh] w-full flex-col rounded-t-3xl bg-white shadow-[0_-10px_30px_rgba(0,0,40,0.25)]' : 'flex w-full max-w-lg flex-col rounded-2xl bg-white shadow-2xl'}
+        style={phone ? undefined : { maxHeight: 'calc(100vh - 48px)' }}
       >
+        {phone && <div className="mx-auto mt-2.5 h-1.5 w-10 shrink-0 rounded-full bg-midnight-sky-200" />}
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-midnight-sky-100 px-5 py-4">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-midnight-sky-100 px-5 py-4">
           <h2 className="text-sm font-semibold text-midnight-sky-800">
             {destination === 'test' ? 'Import questions into your self-paced test' : destination === 'survey' ? 'Import questions into your survey' : 'Import questions in CSV'}
           </h2>
-          <button onClick={onClose} className="rounded-lg p-1 text-midnight-sky-400 transition hover:bg-midnight-sky-100 hover:text-midnight-sky-700">
+          <button onClick={onClose} aria-label="Close" className={cn('shrink-0 text-midnight-sky-400 transition hover:bg-midnight-sky-100 hover:text-midnight-sky-700', phone ? 'flex size-8 items-center justify-center rounded-full bg-midnight-sky-100' : 'rounded-lg p-1')}>
             <X className="size-4" />
           </button>
         </div>
 
-        <div className="flex flex-col gap-4 overflow-y-auto p-5">
+        <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-5">
           {/* How to import — step by step (folded away once a file is in) */}
           {!parseResult && (
           <div className="rounded-xl border border-midnight-sky-100 bg-midnight-sky-50 px-4 py-3.5">
@@ -3220,8 +3231,8 @@ function CsvImportModal({ onClose, onImport, destination = 'live', hasTest = fal
               )}
             >
               <Upload className="size-6 text-midnight-sky-400" />
-              <p className="text-sm font-medium text-midnight-sky-700">Drop your CSV file here</p>
-              <p className="text-[11px] text-midnight-sky-400">or click to browse</p>
+              <p className="text-sm font-medium text-midnight-sky-700">{phone ? 'Tap to choose your CSV file' : 'Drop your CSV file here'}</p>
+              {!phone && <p className="text-[11px] text-midnight-sky-400">or click to browse</p>}
             </div>
           ) : (
             <div className="flex flex-col gap-3">
@@ -3329,17 +3340,17 @@ function CsvImportModal({ onClose, onImport, destination = 'live', hasTest = fal
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-2.5 border-t border-midnight-sky-100 px-5 py-4">
+        <div className={cn('flex shrink-0 items-center justify-end gap-2.5 border-t border-midnight-sky-100 px-5', phone ? 'pb-[max(env(safe-area-inset-bottom),14px)] pt-3.5' : 'py-4')}>
           <button
             onClick={onClose}
-            className="rounded-xl border border-midnight-sky-200 px-4 py-2 text-sm text-midnight-sky-700 transition hover:bg-midnight-sky-50"
+            className={cn('rounded-xl border border-midnight-sky-200 text-sm text-midnight-sky-700 transition hover:bg-midnight-sky-50', phone ? 'px-4 py-3' : 'px-4 py-2')}
           >
             Cancel
           </button>
           <button
             onClick={() => { if (parseResult?.slides.length && dest) { onImport(parseResult.slides, dest); onClose() } }}
             disabled={!parseResult || parseResult.slides.length === 0 || !dest}
-            className="rounded-xl bg-sky-blue px-4 py-2 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-40"
+            className={cn('rounded-xl bg-sky-blue text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-40', phone ? 'flex-1 px-4 py-3' : 'px-4 py-2')}
           >
             {!parseResult?.slides.length
               ? 'Add questions'
@@ -3999,7 +4010,7 @@ function renderThumbContent(slide: Slide): ReactNode {
     return (
       <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-midnight-sky-900">
         <Trophy className="size-4 text-hot-pink/60" />
-        <span className="text-[8px] font-medium text-white/35">Live quiz leaderboard</span>
+        <span className="max-w-full px-1 text-center text-[8px] font-medium leading-tight text-white/35">Live quiz leaderboard</span>
       </div>
     )
   }
@@ -5629,20 +5640,20 @@ function RatingEditor({ slide, onUpdate, onPushHistory }: {
   return (
     <div className="mb-6 space-y-3">
       {/* Scale toggle */}
-      <div className="flex items-center justify-between rounded-xl border border-midnight-sky-100 bg-midnight-sky-50/50 px-3.5 py-2.5">
-        <div>
+      <div className="flex items-center justify-between gap-3 rounded-xl border border-midnight-sky-100 bg-midnight-sky-50/50 px-3.5 py-2.5">
+        <div className="min-w-0">
           <p className="text-sm font-medium text-midnight-sky-700">Rating scale</p>
           <p className="text-[11px] font-light text-midnight-sky-500">
             How many stars audience can give per parameter
           </p>
         </div>
-        <div className="flex overflow-hidden rounded-lg border border-midnight-sky-200 bg-white">
+        <div className="flex shrink-0 overflow-hidden rounded-lg border border-midnight-sky-200 bg-white">
           {([5, 10] as const).map(n => (
             <button
               key={n}
               onClick={() => onUpdate({ ratingMax: n })}
               className={cn(
-                'px-3 py-1.5 text-xs font-semibold transition-colors',
+                'whitespace-nowrap px-3 py-1.5 text-xs font-semibold transition-colors',
                 ratingMax === n
                   ? 'bg-hot-pink text-white'
                   : 'text-midnight-sky-500 hover:bg-midnight-sky-100',

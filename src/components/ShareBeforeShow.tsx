@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { QRCodeCanvas } from 'qrcode.react'
 import { Check, Copy, Download, Link2, Mail, MoreVertical, Plus, QrCode, X, Lock, Unlock, Pencil, Clock, Trash2, Eye } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { useIsPhone } from '@/lib/useIsPhone'
 import { isSurvey, testMembership } from '@/lib/selfPacedTest'
 import type { Session } from '@/lib/session'
 import {
@@ -95,21 +96,29 @@ export function ShareBeforeShowDialog({
   }
 
   const totalPeople = prework.groups.reduce((n, g) => n + (counts[g.code]?.people ?? 0), 0)
+  // On a phone: a sheet from the bottom that scrolls inside, buttons always in reach
+  const phone = useIsPhone()
 
   return (
     <motion.div
       initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-midnight-sky-900/50 px-4 py-10 backdrop-blur-sm"
+      className={phone
+        ? 'fixed inset-0 z-50 flex items-end justify-center bg-midnight-sky-900/50'
+        : 'fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-midnight-sky-900/50 px-4 py-10 backdrop-blur-sm'}
       onClick={onClose}
     >
       <motion.div
-        initial={{ opacity: 0, scale: 0.97, y: 12 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.97, y: 12 }}
-        transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+        {...(phone
+          ? { initial: { y: '100%' }, animate: { y: 0 }, exit: { y: '100%' }, transition: { duration: 0.3, ease: [0.16, 1, 0.3, 1] } }
+          : { initial: { opacity: 0, scale: 0.97, y: 12 }, animate: { opacity: 1, scale: 1, y: 0 }, exit: { opacity: 0, scale: 0.97, y: 12 }, transition: { duration: 0.2, ease: [0.16, 1, 0.3, 1] } })}
         onClick={e => e.stopPropagation()}
         role="dialog" aria-modal="true" aria-labelledby="sbs-title"
-        className="relative w-full max-w-2xl overflow-hidden rounded-2xl border border-midnight-sky-100 bg-white shadow-2xl"
+        className={phone
+          ? 'relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-white shadow-[0_-10px_30px_rgba(0,0,40,0.25)]'
+          : 'relative w-full max-w-2xl overflow-hidden rounded-2xl border border-midnight-sky-100 bg-white shadow-2xl'}
       >
-        <div className="flex items-start gap-3 px-6 pb-3 pt-5">
+        {phone && <div className="mx-auto mt-2.5 h-1.5 w-10 shrink-0 rounded-full bg-midnight-sky-200" />}
+        <div className={cn('flex items-start gap-3 pb-3', phone ? 'px-5 pt-3' : 'px-6 pt-5')}>
           <div className="min-w-0 flex-1">
             <h3 id="sbs-title" className="text-lg font-semibold text-midnight-sky-900">Share before the show</h3>
             <p className="mt-0.5 text-sm text-midnight-sky-500">People answer some questions before the session. On the day, their answers are already on the slides.</p>
@@ -117,15 +126,16 @@ export function ShareBeforeShowDialog({
           <button onClick={onClose} aria-label="Close" className="rounded-lg p-1.5 text-midnight-sky-400 transition hover:bg-midnight-sky-50 hover:text-midnight-sky-700"><X className="size-4" /></button>
         </div>
 
-        <div className="flex gap-1 border-b border-midnight-sky-100 px-6">
+        <div className={cn('flex shrink-0 gap-1 overflow-x-auto border-b border-midnight-sky-100', phone ? 'px-4' : 'px-6')}>
           {([['groups', `Groups${prework.groups.length ? ` (${prework.groups.length})` : ''}`], ['questions', `Questions (${pickedCount})`], ['settings', 'Settings']] as const).map(([k, label]) => (
             <button key={k} onClick={() => setTab(k)}
-              className={cn('-mb-px border-b-2 px-3 py-2.5 text-sm transition', tab === k ? 'border-hot-pink font-semibold text-midnight-sky-900' : 'border-transparent font-medium text-midnight-sky-500 hover:text-midnight-sky-800')}>
+              className={cn('-mb-px shrink-0 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm transition', tab === k ? 'border-hot-pink font-semibold text-midnight-sky-900' : 'border-transparent font-medium text-midnight-sky-500 hover:text-midnight-sky-800')}>
               {label}
             </button>
           ))}
         </div>
 
+        <div className={phone ? 'min-h-0 flex-1 overflow-y-auto' : undefined}>
         {blocked && (
           <div className="mx-6 mt-4 rounded-xl border border-golden-sun/50 bg-golden-sun/10 px-4 py-3 text-sm text-midnight-sky-800">{blocked}</div>
         )}
@@ -211,19 +221,21 @@ export function ShareBeforeShowDialog({
             {err && <p className="mt-3 text-sm font-medium text-red-600">{err}</p>}
           </div>
         )}
+        </div>
 
-        <div className="flex items-center justify-between gap-3 border-t border-midnight-sky-100 px-6 py-3.5">
+        <div className={cn('flex shrink-0 items-center justify-between gap-3 border-t border-midnight-sky-100 px-6', phone ? 'pb-[max(env(safe-area-inset-bottom),14px)] pt-3.5' : 'py-3.5')}>
           <span className="text-xs text-midnight-sky-500">
             {prework.groups.length ? `${prework.groups.length} group${prework.groups.length === 1 ? '' : 's'} · ${totalPeople} ${totalPeople === 1 ? 'person has' : 'people have'} answered` : deckTitle}
           </span>
-          <button onClick={onClose} className="rounded-xl bg-midnight-sky-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-midnight-sky-800">Done</button>
+          <button onClick={onClose} className={cn('shrink-0 rounded-xl bg-midnight-sky-900 text-sm font-semibold text-white transition hover:bg-midnight-sky-800', phone ? 'px-6 py-3' : 'px-4 py-2')}>Done</button>
         </div>
 
         <AnimatePresence>
           {toast && (
             <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }}
-              className="pointer-events-none absolute bottom-16 left-1/2 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-xl bg-midnight-sky-900 px-4 py-2 text-sm font-medium text-white shadow-lg">
-              <Check className="size-4 text-fresh-green" /> {toast}
+              className={cn('pointer-events-none absolute left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-xl bg-midnight-sky-900 px-4 py-2 text-sm font-medium text-white shadow-lg',
+                phone ? 'bottom-24 w-[calc(100%-32px)]' : 'bottom-16 whitespace-nowrap')}>
+              <Check className="size-4 shrink-0 text-fresh-green" /> {toast}
             </motion.div>
           )}
         </AnimatePresence>
@@ -335,6 +347,7 @@ function GroupRow({ g, session, count, questionCount, busy, onCopy, onUpdate, on
   onCloseLink: (closed: boolean) => void
   onRemove: (label: string) => void
 }) {
+  const phone = useIsPhone()
   const [menu, setMenu] = useState(false)
   const [mode, setMode] = useState<'view' | 'rename' | 'closing' | 'qr' | 'remove'>('view')
   const [name, setName] = useState(g.name)
@@ -373,10 +386,10 @@ function GroupRow({ g, session, count, questionCount, busy, onCopy, onUpdate, on
 
   return (
     <div className="rounded-xl border border-midnight-sky-200 px-4 py-3">
-      <div className="flex items-start gap-3">
-        <div className="min-w-0 flex-1">
+      <div className={cn('flex items-start', phone ? 'flex-wrap gap-x-2 gap-y-2.5' : 'gap-3')}>
+        <div className={cn('min-w-0', phone ? 'basis-full' : 'flex-1')}>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="truncate text-sm font-semibold text-midnight-sky-900">{g.name}</span>
+            <span className="min-w-0 truncate text-sm font-semibold text-midnight-sky-900">{g.name}</span>
             <span className={cn('rounded-full border px-2 py-0.5 text-[10.5px] font-semibold', status.c)}>{status.t}</span>
           </div>
           <p className="mt-1 text-xs text-midnight-sky-500">
@@ -387,13 +400,13 @@ function GroupRow({ g, session, count, questionCount, busy, onCopy, onUpdate, on
           </p>
         </div>
         <button onClick={() => onCopy(link, 'Link copied. Paste it into your email.')}
-          className={cn('flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition',
+          className={cn('flex shrink-0 items-center gap-1.5 rounded-lg font-semibold transition', phone ? 'flex-1 justify-center px-3 py-2.5 text-sm' : 'px-3 py-1.5 text-xs',
             open ? 'bg-hot-pink text-white hover:bg-hot-pink/90' : 'border border-midnight-sky-200 text-midnight-sky-700 hover:bg-midnight-sky-50')}>
           <Copy className="size-3.5" /> Copy link
         </button>
         <div ref={menuRef} className="relative shrink-0">
           <button onClick={() => setMenu(v => !v)} aria-label={`More for ${g.name}`}
-            className="rounded-lg border border-midnight-sky-200 p-1.5 text-midnight-sky-600 transition hover:bg-midnight-sky-50">
+            className={cn('rounded-lg border border-midnight-sky-200 text-midnight-sky-600 transition hover:bg-midnight-sky-50', phone ? 'p-2.5' : 'p-1.5')}>
             <MoreVertical className="size-4" />
           </button>
           {menu && (
@@ -472,6 +485,7 @@ export function StartPickDialog({ groups, sessions, counts, onStart, onClose }: 
   onStart:  (g: PreworkGroup | null) => void
   onClose:  () => void
 }) {
+  const phone = useIsPhone()
   const today = todayYmd()
   const todays = groups.filter(g => g.sessionDate === today)
   const [pick, setPick] = useState<string | null>(todays.length === 1 ? todays[0].id : null)
@@ -493,11 +507,19 @@ export function StartPickDialog({ groups, sessions, counts, onStart, onClose }: 
   )
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-midnight-sky-900/50 px-4 backdrop-blur-sm" onClick={onClose}>
-      <motion.div initial={{ opacity: 0, scale: 0.97, y: 10 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.97, y: 10 }}
-        transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }} onClick={e => e.stopPropagation()}
+      className={phone
+        ? 'fixed inset-0 z-50 flex items-end justify-center bg-midnight-sky-900/50'
+        : 'fixed inset-0 z-50 flex items-center justify-center bg-midnight-sky-900/50 px-4 backdrop-blur-sm'} onClick={onClose}>
+      <motion.div
+        {...(phone
+          ? { initial: { y: '100%' }, animate: { y: 0 }, exit: { y: '100%' }, transition: { duration: 0.3, ease: [0.16, 1, 0.3, 1] } }
+          : { initial: { opacity: 0, scale: 0.97, y: 10 }, animate: { opacity: 1, scale: 1, y: 0 }, exit: { opacity: 0, scale: 0.97, y: 10 }, transition: { duration: 0.2, ease: [0.16, 1, 0.3, 1] } })}
+        onClick={e => e.stopPropagation()}
         role="dialog" aria-modal="true" aria-labelledby="pick-title"
-        className="w-full max-w-lg rounded-2xl border border-midnight-sky-100 bg-white p-6 shadow-2xl">
+        className={phone
+          ? 'max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl bg-white px-5 pb-[max(env(safe-area-inset-bottom),16px)] pt-2.5 shadow-[0_-10px_30px_rgba(0,0,40,0.25)]'
+          : 'w-full max-w-lg rounded-2xl border border-midnight-sky-100 bg-white p-6 shadow-2xl'}>
+        {phone && <div className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-midnight-sky-200" />}
         <h3 id="pick-title" className="text-lg font-semibold text-midnight-sky-900">Who are you presenting to?</h3>
         <p className="mt-0.5 text-sm text-midnight-sky-500">The slides open with that group’s answers from before the show, and its join code.</p>
         <p className="mb-2 mt-4 text-[11px] font-semibold uppercase tracking-wider text-midnight-sky-400">Groups with pre-work</p>
@@ -512,12 +534,12 @@ export function StartPickDialog({ groups, sessions, counts, onStart, onClose }: 
         </div>
         <p className="mb-2 mt-4 text-[11px] font-semibold uppercase tracking-wider text-midnight-sky-400">Or</p>
         {row('__new', 'A new group', 'A fresh session with a new code and no pre-work')}
-        <div className="mt-5 flex items-center justify-between gap-3">
-          <span className="text-xs text-midnight-sky-400">{todays.length === 1 ? 'Today’s group is picked for you' : ''}</span>
+        <div className={cn('mt-5 flex gap-3', phone ? 'flex-col' : 'items-center justify-between')}>
+          {(todays.length === 1 || !phone) && <span className="text-xs text-midnight-sky-400">{todays.length === 1 ? 'Today’s group is picked for you' : ''}</span>}
           <div className="flex gap-2">
-            <button onClick={onClose} className="rounded-xl border border-midnight-sky-200 px-4 py-2 text-sm font-medium text-midnight-sky-700 hover:bg-midnight-sky-50">Cancel</button>
+            <button onClick={onClose} className={cn('rounded-xl border border-midnight-sky-200 text-sm font-medium text-midnight-sky-700 hover:bg-midnight-sky-50', phone ? 'flex-1 py-3' : 'px-4 py-2')}>Cancel</button>
             <button disabled={!pick} onClick={() => onStart(pick === '__new' ? null : groups.find(g => g.id === pick) ?? null)}
-              className="rounded-xl bg-hot-pink px-4 py-2 text-sm font-semibold text-white shadow-[0_0_18px_-6px] shadow-hot-pink/70 hover:bg-hot-pink/90 disabled:opacity-50">
+              className={cn('rounded-xl bg-hot-pink text-sm font-semibold text-white shadow-[0_0_18px_-6px] shadow-hot-pink/70 hover:bg-hot-pink/90 disabled:opacity-50', phone ? 'flex-1 py-3' : 'px-4 py-2')}>
               Start
             </button>
           </div>
