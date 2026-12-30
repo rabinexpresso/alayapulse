@@ -1,5 +1,7 @@
-import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react'
+import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, useContext } from 'react'
 import { useIsPhone } from '@/lib/useIsPhone'
+import { PhoneShow, type PhoneAction } from '@/components/PhoneShow'
+import { PhoneStageCtx } from '@/lib/phoneStage'
 import { PersistentHtmlIframe } from '@/components/PersistentHtmlIframe'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -13,7 +15,7 @@ import { cn, optionLabel, MAX_VIZ_OPTIONS } from '@/lib/utils'
 import { themeFill } from '@/lib/gradients'
 import { aggregateRanking, rankingOrder, rankingPlaces, topChoiceText, type RankingResult } from '@/lib/ranking'
 import { Confetti, Fireworks, CountUp } from '@/components/Celebration'
-import { TestBlockView, type TestNav, type LeaderboardEntry } from '@/components/TestBlockShow'
+import { TestBlockView, type TestNav, type LeaderboardEntry, type TestPhoneInfo, type TestPhoneAction } from '@/components/TestBlockShow'
 import { buildResultsSnapshot } from '@/lib/resultsSnapshot'
 import { SurveyBlockView } from '@/components/SurveyBlockShow'
 import { qTypeOf, hasAnswer, isSurvey, type TestBlockShowSlide, type TestQuestion, type TestAnswerDoc } from '@/lib/selfPacedTest'
@@ -347,8 +349,22 @@ export default function Present() {
   const hasTest    = deck.some(s => s.type === 'testblock' && !isSurvey(s as TestBlockShowSlide))
   // A self-paced test block handles → / ← itself while it has stages to show
   const testNavRef = useRef<TestNav | null>(null)
+  // Phones: what the test on screen is doing, and how to press its buttons
+  const [testPhone, setTestPhone] = useState<{ id: string; info: TestPhoneInfo } | null>(null)
+  const testRunRef = useRef<(a: TestPhoneAction) => void>(() => {})
+  const onTestPhone = useCallback((id: string, info: TestPhoneInfo, run: (a: TestPhoneAction) => void) => {
+    testRunRef.current = run
+    setTestPhone({ id, info })
+  }, [])
   const code       = (sessionId ?? 'DEMO').slice(0, 6).toUpperCase()
   const joinUrl    = `${window.location.origin}/join?code=${code}`
+  // A multiple-choice question's "Reveal answer" — kept here (not in the slide)
+  // so a phone's own button can reveal it and show the explanation in full.
+  // Tied to this slide and phase, so it starts hidden each time, as before.
+  const revealKey = `${current}-${phase}`
+  const [revealedAt, setRevealedAt] = useState<string | null>(null)
+  const answerRevealed = revealedAt === revealKey
+  const toggleReveal = useCallback(() => setRevealedAt(k => (k === revealKey ? null : revealKey)), [revealKey])
 
   // Keep timer refs in sync (these must come after isQuestion / code are computed)
   useEffect(() => { phaseRef.current = phase },                           [phase])
@@ -704,9 +720,11 @@ export default function Present() {
     }
   }, [currentHtmlGroupKey, mountedHtmlGroups])
 
-  return (
-    <div className="fixed inset-0 overflow-hidden bg-midnight-sky-900 text-white">
+  /* ── The show's pieces ─────────────────────────────────────────────── */
 
+  // What the big screen shows. On a phone it's drawn on a 1280 × 720 stage and shrunk to fit.
+  const stageContent = (
+    <>
       {/* Gradient orbs */}
       <div aria-hidden className="pointer-events-none fixed inset-0 z-0">
         <div className="absolute -bottom-40 -left-40 size-[600px] rounded-full bg-hot-pink/10 blur-[130px]" />
@@ -767,6 +785,7 @@ export default function Present() {
                 code={code}
                 viewerCount={viewerCount}
                 navRef={testNavRef}
+                onPhoneInfo={isPhone ? onTestPhone : undefined}
                 renderLeaderboard={(entries, onWin, note) => (
                   <LeaderboardSlideView
                     sessionCode={code}
@@ -791,6 +810,8 @@ export default function Present() {
               ratingDist={ratingDist}
               ranking={rankingRes}
               onReveal={() => { setTransType('phase'); setDirection(1); setPhase('results') }}
+              answerRevealed={answerRevealed}
+              onToggleReveal={toggleReveal}
               sessionCode={code}
               deck={deck}
               questionMeta={questionMetaRef.current}
@@ -843,6 +864,34 @@ export default function Present() {
         ))}
       </div>
 
+      {/* ── Lobby overlay — slides in over the deck, z-40 so exit confirm (z-50) still works ── */}
+      <AnimatePresence>
+        {showingWaitingRoom && isRealSession && (
+          <motion.div
+            key="lobby"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.25 }}
+            className="fixed inset-0 z-40"
+          >
+            <WaitingRoom
+              code={code}
+              joinUrl={joinUrl}
+              viewers={viewers}
+              isQuiz={isQuiz}
+              hasTest={hasTest}
+              onStart={() => { setHasStarted(true); setShowingWaitingRoom(false) }}
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+    </>
+  )
+  // The bar along the bottom (laptops and big screens)
+  const hud = (
+    <>
       {/* ── HUD — floating info overlay at bottom ───────────────────── */}
       <AnimatePresence>
         {showHUD ? (
@@ -1117,6 +1166,11 @@ export default function Present() {
         )}
       </AnimatePresence>
 
+    </>
+  )
+  // Windows that open over everything
+  const overlays = (
+    <>
       {/* ── QR code enlarged modal ──────────────────────────────────── */}
       <AnimatePresence>
         {showQRModal && (
@@ -1133,7 +1187,7 @@ export default function Present() {
               exit={{ opacity: 0, scale: 0.85 }}
               transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
               onClick={e => e.stopPropagation()}
-              className="flex max-h-[96vh] flex-col items-center gap-5 rounded-3xl bg-white p-8 shadow-2xl"
+              className="flex max-h-[96cqh] flex-col items-center gap-5 rounded-3xl bg-white p-8 shadow-2xl"
             >
               {/* The code takes whatever height is left once the URL, session
                   code and Close button have theirs — QR_MODAL_CHROME is that
@@ -1170,39 +1224,6 @@ export default function Present() {
           </motion.div>
         )}
       </AnimatePresence>
-
-      {/* ── Lobby overlay — slides in over the deck, z-40 so exit confirm (z-50) still works ── */}
-      <AnimatePresence>
-        {showingWaitingRoom && isRealSession && (
-          <motion.div
-            key="lobby"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.25 }}
-            className="fixed inset-0 z-40"
-          >
-            <WaitingRoom
-              code={code}
-              joinUrl={joinUrl}
-              viewers={viewers}
-              isQuiz={isQuiz}
-              hasTest={hasTest}
-              onStart={() => { setHasStarted(true); setShowingWaitingRoom(false) }}
-            />
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* ── Phone: a way out that's always on screen (the bar runs off a phone) ── */}
-      {isPhone && !showExitConfirm && (
-        <button
-          onClick={() => (isPreview ? leavePreview() : setShowExitConfirm(true))}
-          className="fixed right-3 top-[max(env(safe-area-inset-top),12px)] z-[46] flex items-center gap-1.5 rounded-full border border-white/20 bg-black/60 px-3.5 py-2 text-sm font-semibold text-white backdrop-blur-sm transition active:bg-black/80"
-        >
-          <X className="size-4" />{isPreview ? 'Close preview' : 'Exit'}
-        </button>
-      )}
 
       {/* ── End session confirmation ─────────────────────────────────── */}
       <AnimatePresence>
@@ -1269,7 +1290,78 @@ export default function Present() {
           </motion.div>
         )}
       </AnimatePresence>
+    </>
+  )
+
+  if (!isPhone) return (
+    <div className="fixed inset-0 overflow-hidden bg-midnight-sky-900 text-white">
+      {stageContent}
+      {hud}
+      {overlays}
     </div>
+  )
+
+  /* ── On a phone ───────────────────────────────────────────────────── */
+  const inLobby = showingWaitingRoom && isRealSession
+  const startShow = () => { setHasStarted(true); setShowingWaitingRoom(false) }
+  const testInfo = slide.type === 'testblock' && testPhone?.id === slide.id ? testPhone.info : null
+  const phoneQ = slide as QSlide
+  const mcqAnswer = isQuestion && slide.type === 'mcq' && phase === 'results' && (phoneQ.correctAnswers?.length ?? 0) > 0
+  const phoneExplanation = (mcqAnswer && answerRevealed ? phoneQ.explanation?.trim() : undefined) || testInfo?.explanation?.trim() || undefined
+  const Q_LABEL: Record<string, string> = { mcq: 'Multiple choice', wordcloud: 'Word cloud', openended: 'Open answer', rating: 'Rating', ranking: 'Ranking' }
+  const testAction = testInfo?.actions.find(a => a.key !== 'end')
+  const phonePrimary: PhoneAction | null = inLobby
+    ? { label: 'Start the show', short: 'Start', icon: 'play', tone: 'pink', run: startShow }
+    : testAction
+      ? testAction.key === 'pause'
+        ? { label: 'Pause', short: 'Pause', icon: 'pause', tone: 'ghost', run: () => testRunRef.current('pause') }
+        : { label: testAction.label, short: testAction.key === 'start' ? 'Start' : 'Resume', icon: 'play', tone: testAction.key === 'start' ? 'pink' : 'good', run: () => testRunRef.current(testAction.key) }
+      : isQuestion && phase === 'question'
+        ? { label: 'Show results', short: 'Results', icon: 'bars', tone: 'pink', run: goNext }
+        : { label: slide.type === 'testblock' ? 'Next' : 'Next slide', short: 'Next', icon: 'next', tone: 'white', run: goNext, disabled: !canGoNext && slide.type !== 'testblock' }
+  const phoneExtras: PhoneAction[] = []
+  if (mcqAnswer) phoneExtras.push({ label: answerRevealed ? 'Hide answer' : 'Reveal answer', short: 'Answer', icon: answerRevealed ? 'eyeOff' : 'eye', tone: 'gold', run: toggleReveal })
+  if (testInfo?.actions.some(a => a.key === 'end')) {
+    phoneExtras.push({
+      label: 'End test', short: 'End', icon: 'stop', tone: 'danger', run: () => testRunRef.current('end'),
+      confirm: { title: 'End the test now?', body: `${testInfo.submitted} of ${testInfo.participants} have submitted. Everyone else’s answers so far will be marked as they are.`, action: 'End test' },
+    })
+  }
+  const phoneMeta = inLobby
+    ? { title: 'Lobby', sub: `${viewerCount} ${viewerCount === 1 ? 'person has' : 'people have'} joined` }
+    : testInfo
+      ? { title: testInfo.label, sub: testInfo.detail ?? `Slide ${current + 1} of ${deck.length}` }
+      : {
+          title: `Slide ${current + 1} of ${deck.length}`,
+          sub: isQuestion
+            ? (phase === 'results' ? (mcqAnswer && answerRevealed ? 'Answer revealed' : 'Results showing') : (Q_LABEL[slide.type] ?? ''))
+            : slide.type === 'leaderboard' ? 'Leaderboard' : slide.type === 'testblock' ? 'Survey' : '',
+        }
+
+  return (
+    <PhoneShow
+      stage={stageContent}
+      overlays={overlays}
+      preview={isPreview}
+      real={isRealSession}
+      code={code}
+      host={window.location.host}
+      viewerCount={viewerCount}
+      inLobby={inLobby}
+      meta={phoneMeta}
+      answered={!inLobby && isQuestion && isRealSession ? { n: responseCount, of: Math.max(viewerCount, responseCount) } : null}
+      primary={phonePrimary}
+      extras={phoneExtras}
+      canPrev={!inLobby && canGoPrev}
+      prevLabel={isQuestion && phase === 'results' ? 'Back to the question' : 'Previous'}
+      onPrev={goPrev}
+      onNext={goNext}
+      onSwipeNext={inLobby ? startShow : goNext}
+      onExit={() => (isPreview ? leavePreview() : setShowExitConfirm(true))}
+      onQR={isRealSession ? () => setShowQRModal(true) : null}
+      onAskAgain={!inLobby && isQuestion && isRealSession ? handleResetVotes : null}
+      explanation={phoneExplanation}
+    />
   )
 }
 
@@ -1323,7 +1415,7 @@ const QR_FRAC = 0.075
  *  off-screen. */
 const QR_MODAL_CHROME = 288
 /** Modal QR edge: as tall as the screen allows, never wider than it. */
-const QR_MODAL_SIZE = `min(96vh - ${QR_MODAL_CHROME}px, 86vw, 900px)`
+const QR_MODAL_SIZE = `min(96cqh - ${QR_MODAL_CHROME}px, 86cqw, 900px)`
 /** White margin inside the code — scanners need it to find the edges. */
 const QR_QUIET = 0.035
 
@@ -1541,7 +1633,7 @@ function WaitingRoom({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.2 }}
-            className="absolute inset-0 z-[60] flex cursor-pointer items-center justify-center gap-[5vw] bg-midnight-sky-900 px-[4vw] text-white"
+            className="absolute inset-0 z-[60] flex cursor-pointer items-center justify-center gap-[5cqw] bg-midnight-sky-900 px-[4cqw] text-white"
           >
             <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
               <div className="absolute -bottom-40 -left-40 size-[600px] rounded-full bg-hot-pink/10 blur-[130px]" />
@@ -1553,46 +1645,46 @@ function WaitingRoom({
               animate={{ scale: 1 }}
               transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
               className="relative shrink-0 rounded-2xl bg-white shadow-2xl"
-              style={{ padding: 'min(2.4vh, 2vw)' }}
+              style={{ padding: 'min(2.4cqh, 2cqw)' }}
             >
               <QRCodeSVG
                 value={joinUrl}
                 bgColor="#ffffff"
                 fgColor="#000079"
                 level="M"
-                style={{ width: 'min(84vh, 52vw)', height: 'min(84vh, 52vw)', display: 'block' }}
+                style={{ width: 'min(84cqh, 52cqw)', height: 'min(84cqh, 52cqw)', display: 'block' }}
               />
             </motion.div>
 
             <div className="relative flex min-w-0 flex-col items-start text-left">
-              <p className="text-[clamp(18px,2.4vw,40px)] font-semibold text-white/70">Scan to join</p>
+              <p className="text-[clamp(18px,2.4cqw,40px)] font-semibold text-white/70">Scan to join</p>
 
-              <div className="mt-[3vh] flex items-baseline gap-[1vw]">
+              <div className="mt-[3cqh] flex items-baseline gap-[1cqw]">
                 <motion.span
                   key={count}
                   initial={{ scale: 1.25, color: '#ff0065' }}
                   animate={{ scale: 1, color: '#ffffff' }}
                   transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
                   className="origin-left font-bold tabular-nums leading-none"
-                  style={{ fontSize: 'clamp(64px, 11vw, 220px)' }}
+                  style={{ fontSize: 'clamp(64px, 11cqw, 220px)' }}
                 >
                   {count}
                 </motion.span>
-                <span className="text-[clamp(18px,2.4vw,44px)] font-medium text-white/60">
+                <span className="text-[clamp(18px,2.4cqw,44px)] font-medium text-white/60">
                   {count === 1 ? 'person joined' : 'people joined'}
                 </span>
               </div>
 
-              <p className="mt-[4vh] text-[clamp(14px,1.4vw,24px)] text-white/50">or go to</p>
-              <p className="truncate font-semibold text-white text-[clamp(18px,2.2vw,40px)]">
+              <p className="mt-[4cqh] text-[clamp(14px,1.4cqw,24px)] text-white/50">or go to</p>
+              <p className="truncate font-semibold text-white text-[clamp(18px,2.2cqw,40px)]">
                 {window.location.host}/join
               </p>
-              <p className="mt-[1.5vh] text-[clamp(14px,1.4vw,24px)] text-white/50">and enter</p>
-              <p className="font-mono font-bold tracking-[0.18em] text-white text-[clamp(28px,4vw,72px)] leading-tight">
+              <p className="mt-[1.5cqh] text-[clamp(14px,1.4cqw,24px)] text-white/50">and enter</p>
+              <p className="font-mono font-bold tracking-[0.18em] text-white text-[clamp(28px,4cqw,72px)] leading-tight">
                 {code}
               </p>
 
-              <p className="mt-[5vh] text-[clamp(11px,0.9vw,15px)] text-white/30">
+              <p className="mt-[5cqh] text-[clamp(11px,0.9cqw,15px)] text-white/30">
                 Click anywhere or press Esc to go back
               </p>
             </div>
@@ -1620,6 +1712,7 @@ function WaitingRoom({
    ───────────────────────────────────────────────────────────────────────── */
 
 function ReactionParticle({ reaction, onComplete }: { reaction: Reaction; onComplete: () => void }) {
+  const stageH = useContext(PhoneStageCtx)?.h
   const config = REACTION_CONFIG.find(r => r.type === reaction.type) ?? REACTION_CONFIG[0]
   const drift  = useMemo(() => (Math.random() - 0.5) * 50, [])
 
@@ -1629,7 +1722,7 @@ function ReactionParticle({ reaction, onComplete }: { reaction: Reaction; onComp
       style={{ left: `${reaction.x * 100}%` }}
       initial={{ y: 0, x: 0, opacity: 1, scale: 0.2 }}
       animate={{
-        y:       [0, -60, -120, -200, -window.innerHeight * 0.42],
+        y:       [0, -60, -120, -200, -(stageH ?? window.innerHeight) * 0.42],
         x:       [0, drift * 0.3, drift * 0.7, drift, drift * 1.1],
         opacity: [0, 1,  1,      1,    0],
         scale:   [0.2, 1.3, 1.1, 1.0,  0.85],
@@ -1651,7 +1744,7 @@ function ReactionParticle({ reaction, onComplete }: { reaction: Reaction; onComp
 function SlideContent({
   slide, phase, responseCount,
   mcqVotes, cloudWords, openAnswers, ratingAvgs, ratingDist, ranking,
-  onReveal, sessionCode, deck, questionMeta, timerActive,
+  onReveal, answerRevealed, onToggleReveal, sessionCode, deck, questionMeta, timerActive,
 }: {
   slide:          AnySlide
   phase:          SlidePhase
@@ -1663,6 +1756,8 @@ function SlideContent({
   ratingDist:     number[][]
   ranking:        RankingResult
   onReveal:       () => void
+  answerRevealed: boolean
+  onToggleReveal: () => void
   sessionCode:    string
   deck:           AnySlide[]
   questionMeta:   Record<string, { openedAt: number; duration: number | null }>
@@ -1687,6 +1782,8 @@ function SlideContent({
       ratingDist={ratingDist}
       ranking={ranking}
       timerActive={timerActive}
+      answerRevealed={answerRevealed}
+      onToggleReveal={onToggleReveal}
     />
   )
   return (
@@ -2257,15 +2354,17 @@ const OPTION_DENSITY = [
  * wrapping, so the scaled height can't exceed what we measured — one pass, no
  * feedback loop between the measurement and the transform.
  */
-/** Viewport height, kept live — option columns are chosen from it. */
+/** Viewport height, kept live — option columns are chosen from it.
+ *  On a phone the show is drawn on a big-screen-sized stage, so its height counts. */
 function useViewportHeight() {
+  const stageCtx = useContext(PhoneStageCtx)
   const [vh, setVh] = useState(() => (typeof window === 'undefined' ? 800 : window.innerHeight))
   useEffect(() => {
     const on = () => setVh(window.innerHeight)
     window.addEventListener('resize', on)
     return () => window.removeEventListener('resize', on)
   }, [])
-  return vh
+  return stageCtx ? stageCtx.h : vh
 }
 
 /**
@@ -2327,6 +2426,7 @@ function pickOptionLayout(
 }
 
 function FitToHeight({ children, resetKey }: { children: React.ReactNode; resetKey: unknown }) {
+  const stageScale = useContext(PhoneStageCtx)?.scale ?? 1
   const boxRef   = useRef<HTMLDivElement>(null)
   const innerRef = useRef<HTMLDivElement>(null)
 
@@ -2350,7 +2450,7 @@ function FitToHeight({ children, resetKey }: { children: React.ReactNode; resetK
       // widened width does, so clear both before reading.
       inner.style.width = '100%'
       inner.style.transform = 'none'
-      const top     = box.getBoundingClientRect().top - sp.getBoundingClientRect().top
+      const top     = (box.getBoundingClientRect().top - sp.getBoundingClientRect().top) / stageScale
       const avail   = sp.clientHeight - top
       const natural = inner.scrollHeight
       if (avail <= 0 || !natural || natural <= avail) return
@@ -2368,7 +2468,7 @@ function FitToHeight({ children, resetKey }: { children: React.ReactNode; resetK
     const ro = new ResizeObserver(fit)
     ro.observe(sp)
     return () => ro.disconnect()
-  }, [resetKey])
+  }, [resetKey, stageScale])
 
   return (
     <div ref={boxRef}>
@@ -2678,8 +2778,11 @@ function QuestionSlideView({
 
 function ResultsSlideView({
   slide, mcqVotes, respondentCount, cloudWords, openAnswers, ratingAvgs, ratingDist, ranking, timerActive = false,
+  answerRevealed, onToggleReveal,
 }: {
   slide:           QSlide
+  answerRevealed:  boolean
+  onToggleReveal:  () => void
   mcqVotes:        number[]
   respondentCount: number
   timerActive?:    boolean
@@ -2692,7 +2795,6 @@ function ResultsSlideView({
   const c         = qColors(slide.theme)
   const ratingMax = slide.ratingMax === 10 ? 10 : 5
 
-  const [answerRevealed, setAnswerRevealed] = useState(false)
   const hasCorrAnswer = slide.type === 'mcq' && (slide.correctAnswers ?? []).length > 0
 
   // Open Ended: set of pinned response texts (first 60 chars used as key).
@@ -2749,7 +2851,7 @@ function ResultsSlideView({
         {hasCorrAnswer && (
           <motion.button
             whileTap={{ scale: 0.95 }}
-            onClick={() => setAnswerRevealed(v => !v)}
+            onClick={onToggleReveal}
             className="mt-0.5 flex shrink-0 items-center gap-2 rounded-xl border px-3.5 py-1.5 text-sm font-semibold transition-all"
             style={answerRevealed
               ? { borderColor: `${mcqAccents(slide.theme).correct}80`, backgroundColor: `${mcqAccents(slide.theme).correct}22`, color: mcqAccents(slide.theme).correct }
@@ -2795,7 +2897,7 @@ function ResultsSlideView({
                     c.isDark ? 'border-teal-400/30 bg-teal-900/60' : 'border-white/15 bg-midnight-sky-900/85'
                   )}
                   // Room for a long explanation; past that it scrolls
-                  style={{ maxHeight: '38vh' }}
+                  style={{ maxHeight: '38cqh' }}
                 >
                   <p className={cn('mb-1.5 text-[10px] font-bold uppercase tracking-widest', c.isDark ? 'text-teal-300' : 'text-golden-sun')}>Explanation</p>
                   <p className="whitespace-pre-line text-sm leading-relaxed text-white/90">{slide.explanation}</p>
@@ -3493,6 +3595,8 @@ function WordCloudResults({
   slideTheme?: string
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
+  const stageScaleRef = useRef(1)
+  stageScaleRef.current = useContext(PhoneStageCtx)?.scale ?? 1
   const [layout, setLayout]   = useState<PlacedWord[]>([])
   // Texts from the PREVIOUS render — used to decide which words are brand-new
   const prevTextsRef = useRef(new Set<string>())
@@ -3505,7 +3609,8 @@ function WordCloudResults({
       const el = containerRef.current
       if (!el) return
       const { width, height } = el.getBoundingClientRect()
-      setLayout(layoutWordCloud(words, width, height, palette))
+      const k = stageScaleRef.current
+      setLayout(layoutWordCloud(words, width / k, height / k, palette))
     }
     compute()
     // Re-arrange once the space settles, not on every frame while it's
@@ -4416,7 +4521,7 @@ function LeaderboardSlideView({
             <motion.p
               className="text-center font-extrabold tracking-tight"
               style={{
-                fontSize: announce === 1 ? 'clamp(40px, 7vw, 110px)' : 'clamp(32px, 5vw, 80px)',
+                fontSize: announce === 1 ? 'clamp(40px, 7cqw, 110px)' : 'clamp(32px, 5cqw, 80px)',
                 color: announce === 1 ? '#ffc709' : announce === 2 ? '#e5e7eb' : '#f0a060',
                 textShadow: `0 0 40px ${announce === 1 ? 'rgba(255,199,9,0.6)' : 'rgba(255,255,255,0.25)'}`,
               }}

@@ -39,15 +39,30 @@ export interface TestNav {
   prev: () => boolean
 }
 
+/** What a phone shows in its own controls while a test is on the big screen. */
+export type TestPhoneAction = 'start' | 'pause' | 'resume' | 'end'
+export interface TestPhoneInfo {
+  label:        string
+  detail?:      string
+  /** The reviewed question's explanation, readable in full on the phone */
+  explanation?: string
+  actions:      { key: TestPhoneAction; label: string }[]
+  /** For "End test now?": how many have submitted, of how many */
+  submitted:    number
+  participants: number
+}
+
 export interface LeaderboardEntry { id: string; name: string; score: number; emoji?: string; display: string }
 
 export function TestBlockView({
-  slide, code, viewerCount, navRef, renderLeaderboard, renderAnswers,
+  slide, code, viewerCount, navRef, renderLeaderboard, renderAnswers, onPhoneInfo,
 }: {
   slide:        TestBlockShowSlide
   code:         string
   viewerCount:  number
   navRef:       React.MutableRefObject<TestNav | null>
+  /** Phones only: the test's state and buttons, for the phone's own controls */
+  onPhoneInfo?: (slideId: string, info: TestPhoneInfo, run: (action: TestPhoneAction) => void) => void
   renderLeaderboard: (entries: LeaderboardEntry[], onWinnerRevealed: () => void, note?: string) => ReactNode
   /** The big-screen display of everyone's answers to a question the host marks
    *  (word cloud, answer wall, average ratings, overall ranking). */
@@ -191,6 +206,40 @@ export function TestBlockView({
       return false
     },
   }
+
+  // Phones: tell the phone's controls what's happening and which buttons to offer
+  const phoneInfo: TestPhoneInfo | null = !onPhoneInfo ? null : (() => {
+    const base = { submitted, participants, actions: [] as TestPhoneInfo['actions'] }
+    if (!state) return { ...base, label: 'Self-paced test' }
+    const st = pos >= 0 ? steps[pos] : null
+    if (st?.stage === 'leaderboard') return { ...base, label: 'Leaderboard' }
+    if (st?.stage === 'review') {
+      const q = questions[st.index]
+      return { ...base, label: `Answer review · question ${st.index + 1} of ${questions.length}`, explanation: qTypeOf(q) === 'mcq' ? q.explanation : undefined }
+    }
+    if (state.status === 'ready') return { ...base, label: 'Ready to start', detail: `${participants} ${participants === 1 ? 'person' : 'people'} in the room`, actions: [{ key: 'start', label: 'Start test' }] }
+    if (state.status === 'ended') return { ...base, label: 'Test finished', detail: `${submitted} of ${participants} submitted` }
+    const paused = state.status === 'paused'
+    return {
+      ...base,
+      label: paused ? 'Test paused' : `Test in progress · ${formatClock(remaining)} left`,
+      detail: `${submitted} of ${participants} submitted`,
+      actions: [paused ? { key: 'resume', label: 'Resume' } : { key: 'pause', label: 'Pause' }, { key: 'end', label: 'End test' }],
+    }
+  })()
+  const phoneInfoKey = phoneInfo ? JSON.stringify(phoneInfo) : ''
+  const phoneRunRef = useRef<(a: TestPhoneAction) => void>(() => {})
+  phoneRunRef.current = a => {
+    if (a === 'start') startClock()
+    else if (a === 'pause') pause()
+    else if (a === 'resume') resume()
+    else if (a === 'end') endTest()
+  }
+  useEffect(() => {
+    if (phoneInfo && onPhoneInfo) onPhoneInfo(slide.id, phoneInfo, a => phoneRunRef.current(a))
+  // phoneInfoKey stands for phoneInfo
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phoneInfoKey, slide.id])
 
   const rows: TestResultRow[] = useMemo(
     () => (state && state.status === 'ended' ? rankTest(sheets, questions, state) : []),
