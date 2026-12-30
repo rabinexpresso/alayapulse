@@ -167,6 +167,12 @@ export interface Session {
   surveys?:       Record<string, SurveyState>
   /** Set when this session belongs to a group sent questions before the show. */
   prework?:       SessionPrework
+  /** The deck the show was started from, so its answers can be found again. */
+  deckId?:        string
+  /** Ended, but its answers couldn't be read at the time: Results saves them later. */
+  resultsPending?: boolean
+  /** When Results saved the answers of a show that was left without ending (ms). */
+  recoveredAt?:   number
 }
 
 export interface Response {
@@ -405,11 +411,12 @@ export async function updateSessionState(
    ───────────────────────────────────────────────────────────────────────── */
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function updateSessionSlides(code: string, rawSlides: any[], isQuiz?: boolean): Promise<void> {
+export async function updateSessionSlides(code: string, rawSlides: any[], isQuiz?: boolean, deckId?: string): Promise<void> {
   const slides: StoredSlide[] = rawSlides.map(toStoredSlide)
   await updateDoc(doc(db, 'sessions', code.toUpperCase()), {
     slides,
     ...(isQuiz ? { isQuiz: true } : { isQuiz: deleteField() }),
+    ...(deckId ? { deckId } : {}),
   })
 }
 
@@ -419,8 +426,18 @@ export async function updateSessionSlides(code: string, rawSlides: any[], isQuiz
    instead of the last question while the host is not presenting.
    ───────────────────────────────────────────────────────────────────────── */
 
-export async function endSession(code: string, label?: string): Promise<void> {
-  await updateDoc(doc(db, 'sessions', code.toUpperCase()), { status: 'ended', ...(label !== undefined ? { label } : {}) })
+export async function endSession(code: string, label?: string, resultsPending = false): Promise<void> {
+  await updateDoc(doc(db, 'sessions', code.toUpperCase()), {
+    status: 'ended',
+    ...(label !== undefined ? { label } : {}),
+    resultsPending: resultsPending ? true : deleteField(),
+  })
+}
+
+/** Results saved this show's answers (it was left without ending, or its
+ *  answers couldn't be read when it ended). */
+export async function markSessionRecovered(code: string): Promise<void> {
+  await updateDoc(doc(db, 'sessions', code.toUpperCase()), { recoveredAt: Date.now(), resultsPending: deleteField() })
 }
 
 /** The session's name ("Sydney team"), kept on the session so ending a

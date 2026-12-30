@@ -1,6 +1,7 @@
 import type { TestAnswer, TestQType } from './selfPacedTest'
 import { openDB, type IDBPDatabase } from 'idb'
 import { db, auth } from './firebase'
+import { isIosHomeScreenApp, HOME_SCREEN_SIGN_IN } from './homeScreen'
 import {
   doc, setDoc, getDoc, getDocs, deleteDoc, updateDoc, collection,
 } from 'firebase/firestore'
@@ -915,6 +916,8 @@ export function clearCachedUser(): void {
  *                    important for shared-device security.
  */
 export async function signInWithGoogle(forceLogin = false): Promise<User> {
+  // The sign-in window would open and never come back: say so straight away
+  if (isIosHomeScreenApp()) throw new Error(HOME_SCREEN_SIGN_IN)
   const provider = new GoogleAuthProvider()
   // forceLogin: send both `prompt=login` AND `max_age=0` — the two strongest
   // available signals asking Google to demand fresh credentials. Note that

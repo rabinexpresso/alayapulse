@@ -94,10 +94,6 @@ function usePhoneScreen() {
   return { vp, inset }
 }
 
-const isHomeScreenApp = () =>
-  (typeof window !== 'undefined' && window.matchMedia?.('(display-mode: standalone)').matches)
-  || (typeof navigator !== 'undefined' && (navigator as Navigator & { standalone?: boolean }).standalone === true)
-
 export function PhoneShow({
   stage, overlays, preview, real, code, host, viewerCount, inLobby, meta, answered,
   primary, extras, canPrev, prevLabel, onPrev, onNext, onSwipeNext, onExit, onQR, onAskAgain, explanation,
@@ -311,7 +307,6 @@ export function PhoneShow({
               <ul className="mt-1 list-disc space-y-0.5 pl-4">
                 <li>Turn your phone sideways. The buttons fade away so the room sees just the slide; tap to bring them back, swipe to move between slides.</li>
                 <li>Turn on Do Not Disturb, so messages don’t pop up on the big screen.</li>
-                {!isHomeScreenApp() && <li>To hide Safari’s address bar: tap Share, then Add to Home Screen, and open Alaya Pulse from there.</li>}
               </ul>
             </div>
           )}

@@ -18,6 +18,7 @@ import {
   type StorageBackend, type Deck, type User, type CachedUser,
 } from '@/lib/deckStorage'
 import { importFileToSlides } from '@/lib/importFile'
+import { isIosHomeScreenApp, safariLink } from '@/lib/homeScreen'
 
 /* ─────────────────────────────────────────────────────────────────────────
    Deck JSON export helper (mirrors Create.tsx)
@@ -919,6 +920,22 @@ function StorageChoiceScreen({
             </p>
           )}
         </div>
+
+        {isIosHomeScreenApp() && (
+          <div className="mb-6 rounded-2xl border border-golden-sun/50 bg-golden-sun/10 p-5 text-left">
+            <p className="text-sm font-semibold text-midnight-sky-900">Signing in with Google doesn’t work from this Home Screen icon</p>
+            <p className="mt-1.5 text-sm leading-relaxed text-midnight-sky-700">
+              iPhones open it as a separate app, where Google can’t finish signing you in, and it can’t see the decks in Safari.
+              Use Alaya Pulse in Safari instead: everything works there.
+            </p>
+            <a href={safariLink('/decks')} className="mt-3 inline-flex items-center rounded-xl bg-midnight-sky-900 px-4 py-2.5 text-sm font-semibold text-white">
+              Open in Safari
+            </a>
+            <p className="mt-3 text-xs leading-relaxed text-midnight-sky-500">
+              Want an icon? Delete this one, then in Safari tap Share, then Add to Home Screen. If you see “Open as Web App”, switch it off.
+            </p>
+          </div>
+        )}
 
         <div className="grid gap-4 sm:grid-cols-2">
           {/* Browser option */}

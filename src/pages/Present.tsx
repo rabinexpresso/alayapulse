@@ -600,6 +600,26 @@ export default function Present() {
     return () => window.removeEventListener('keydown', h)
   }, [goNext, goPrev, navigate])
 
+  // A live show: Back (the iPhone's swipe from the screen edge, a browser's
+  // Back button) asks "End this session?" instead of leaving quietly. Leaving
+  // without ending kept the show running and its answers out of Results.
+  const leavingRef = useRef(false)
+  useEffect(() => {
+    if (!isRealSession) return
+    const url = window.location.pathname + window.location.search
+    const guardState = { ...(window.history.state ?? {}), showGuard: true }
+    if (!window.history.state?.showGuard) window.history.pushState(guardState, '', url)
+    const onPop = (e: PopStateEvent) => {
+      if (leavingRef.current) return
+      // The router never hears of it, so the show stays exactly where it was
+      e.stopImmediatePropagation()
+      window.history.pushState(guardState, '', url)
+      setShowExitConfirm(true)
+    }
+    window.addEventListener('popstate', onPop, true)
+    return () => window.removeEventListener('popstate', onPop, true)
+  }, [isRealSession])
+
   // Ending a resumed show: offer the name it was given last time
   useEffect(() => {
     if (!showExitConfirm || !isRealSession || endLabelTouched.current) return
@@ -630,11 +650,17 @@ export default function Present() {
     // Snapshot results from this session so the editor can
     // save them with the deck for later analysis.
     let lastResults: DeckResults | undefined
+    // Couldn't read the answers (no signal): Results saves them later
+    let captured = false
     // A name typed now (or cleared on purpose) — otherwise the saved one stays
     const label = endLabelTouched.current || endLabel.trim() ? endLabel.trim() : undefined
     if (isRealSession) {
       try {
-        const [all, sess] = await Promise.all([fetchAllSessionResponses(code), getSessionByCode(code)])
+        // A weak signal mustn't leave "Saving…" on screen for ever
+        const [all, sess] = await Promise.race([
+          Promise.all([fetchAllSessionResponses(code), getSessionByCode(code)]),
+          new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Reading the answers took too long')), 12000)),
+        ])
         // Dated from when the show was first started, so ending a
         // resumed show updates the same saved session.
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -654,14 +680,17 @@ export default function Present() {
         if (snapshot.questions.some(q => q.responseCount > 0) || snapshot.tests?.some(t => t.participants.length > 0 || t.kind === 'survey')) {
           lastResults = snapshot
         }
+        captured = true
       } catch (e) {
         console.error('Failed to capture session results:', e)
       }
-      endSession(code, label).catch(console.error)
+      endSession(code, label, !captured).catch(console.error)
       // A running countdown would come back on phones if the show is resumed
       clearTimer(code).catch(console.error)
     }
-    navigate('/create', { state: {
+    leavingRef.current = true
+    // Replaces the extra page the Back guard added, so Back from the editor works as before
+    navigate('/create', { replace: isRealSession && !!window.history.state?.showGuard, state: {
       slides: stateSlides,
       deckTitle: stateDeckTitle,
       sessionCode: isRealSession ? code : undefined,

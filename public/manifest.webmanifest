@@ -4,7 +4,7 @@
   "description": "Live polls, quizzes, tests and surveys for Alaya teams.",
   "start_url": "/decks",
   "scope": "/",
-  "display": "standalone",
+  "display": "browser",
   "background_color": "#000079",
   "theme_color": "#000079",
   "icons": [

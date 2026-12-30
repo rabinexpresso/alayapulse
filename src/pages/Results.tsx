@@ -23,6 +23,7 @@ import {
   type StorageBackend,
 } from '@/lib/deckStorage'
 import { loadDeckPrework, savePreworkResults } from '@/lib/prework'
+import { recoverUnsavedShows } from '@/lib/showRecovery'
 
 /** Who gave this answer: the phone's id, or the name for sessions run before
  *  ids were saved. Two people who typed the same name get different keys. */
@@ -128,8 +129,16 @@ export default function Results() {
           activeBackend === 'browser' ? browserListDecks() : cloudListDecks(),
         ])
         if (cancelled) return
-        setSessionsList(list)
-        setDeck(decks.find(d => d.id === deckId) ?? null)
+        const thisDeck = decks.find(d => d.id === deckId) ?? null
+        // Shows left without ending (back swipe, closed tab, flat battery):
+        // their answers are still in the live session, so save them first
+        const recovered = thisDeck
+          ? await recoverUnsavedShows(activeBackend, thisDeck, list).catch(e => { console.warn('Could not look for unsaved shows:', e); return 0 })
+          : 0
+        if (cancelled) return
+        setSessionsList(recovered ? await listResults(activeBackend, deckId!) : list)
+        setDeck(thisDeck)
+        if (cancelled) return
         // Groups sent questions before the show: their answers so far, and any
         // that came in after the show through a link left open
         if (activeBackend === 'cloud') {

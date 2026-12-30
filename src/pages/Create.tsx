@@ -1985,7 +1985,8 @@ export default function Create() {
       setSlides(cloudSlides) // lock cloud URLs into the editor so we don't re-upload
       // Start from whichever slide is currently selected in the panel
       const { show, startSlide } = toShow(cloudSlides)
-      const code = await createSession(deckTitle, show, isQuiz)
+      // The deck's id goes on the show, so Results can find its answers even if it's left without ending
+      const code = await createSession(deckTitle, show, isQuiz, deckIdRef.current ? { deckId: deckIdRef.current } : undefined)
       navigate(`/present/${code}`, { state: { slides: show, deckTitle: deckTitleRef.current, sessionCode: code, startSlide, deckId: deckIdRef.current, isQuiz, quizAutoOff } })
     } catch (err) {
       console.error('Failed to start session:', err)
@@ -2223,7 +2224,7 @@ export default function Create() {
       setSlides(cloudSlides)
       const { show, startSlide } = toShow(cloudSlides)
       // Resync slides first so audience index matches presenter's deck
-      await updateSessionSlides(resumeCode, show, isQuiz)
+      await updateSessionSlides(resumeCode, show, isQuiz, deckIdRef.current ?? undefined)
       // A countdown left from before the show ended must not reappear on phones
       await clearTimer(resumeCode).catch(() => { /* none running */ })
       await updateSessionState(resumeCode, startSlide, 'question')
