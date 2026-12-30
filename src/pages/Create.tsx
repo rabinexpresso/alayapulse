@@ -26,7 +26,9 @@ import {
   ChevronUp, ChevronDown, ChevronsUp, ChevronsDown, Clock,
   Share2, Link2, ListOrdered, ClipboardCheck, ListChecks, ChevronRight, ClipboardList,
   ArrowLeft, Download, Eye, Save, SlidersHorizontal, Loader2, AlertCircle,
+  MoreHorizontal, Laptop, ArrowUp, ArrowDown, ChevronLeft, ArrowUpDown, Smartphone,
 } from 'lucide-react'
+import { useIsPhone } from '@/lib/useIsPhone'
 import { AlayaMark } from '@/components/AlayaMark'
 import { PersistentHtmlIframe } from '@/components/PersistentHtmlIframe'
 import { cn, optionLabel, MAX_MCQ_OPTIONS, MAX_VIZ_OPTIONS, useAutoGrow } from '@/lib/utils'
@@ -1222,6 +1224,97 @@ export default function Create() {
 
   const selectedSlide = slides.find(s => s.id === selectedId) ?? null
 
+  /* ── Phone layout: a list of slides, then one slide at a time ───────── */
+
+  const isPhone = useIsPhone()
+  const [phoneView, setPhoneView] = useState<'list' | 'edit'>(
+    returnState.phoneView === 'list' || returnState.phoneView === 'edit'
+      ? returnState.phoneView
+      : returnState.selectedSlideId ? 'edit' : 'list',
+  )
+  const [phoneSheet, setPhoneSheet] = useState<'more' | 'add' | null>(null)
+  const [phoneReorder, setPhoneReorder] = useState(false)
+  const [phonePreview, setPhonePreview] = useState<{ ids: string[]; startId: string | null } | null>(null)
+  const phoneScrollRef = useRef<HTMLDivElement>(null)
+  // Refresh and Back come back to the same screen
+  useEffect(() => {
+    try {
+      const st = window.history.state ?? {}
+      window.history.replaceState({ ...st, usr: { ...(st.usr ?? {}), phoneView } }, '')
+    } catch { /* ignore */ }
+  }, [phoneView])
+  // The list shows a test or survey as one row; its questions open from the block
+  const phoneNav = useMemo(() => {
+    const ranges = testRanges(slides)
+    const memberOf = testMembership(slides)
+    const top = slides.filter(s => s.type !== 'testend' && !memberOf.has(s.id))
+    return { ranges, memberOf, top }
+  }, [slides])
+  const phoneKey = selectedSlide?.type === 'testend' ? (selectedSlide as TestEndSlide).blockId : selectedId
+  /** The test or survey the open question belongs to */
+  const phoneBlock = phoneKey ? phoneNav.memberOf.get(phoneKey) : undefined
+  /** Previous / Next go through the deck, or through a test's questions */
+  const phoneSiblings = phoneBlock
+    ? phoneNav.ranges.find(r => r.headerId === phoneBlock)?.memberIds ?? []
+    : phoneNav.top.map(s => s.id)
+  const phonePos = phoneKey ? phoneSiblings.indexOf(phoneKey) : -1
+  const phoneGo = (id: string | undefined) => {
+    if (!id) return
+    setSelectedId(id)
+    setPhoneView('edit')
+    setPhoneReorder(false)
+    phoneScrollRef.current?.scrollTo({ top: 0 })
+  }
+  // Nothing to edit (deleted, or an empty deck): back to the list
+  useEffect(() => {
+    if (isPhone && phoneView === 'edit' && !selectedSlide) setPhoneView('list')
+  }, [isPhone, phoneView, selectedSlide])
+  /** Moves a slide, or a whole test / survey, one place up or down the deck */
+  const moveTopItem = (id: string, dir: -1 | 1) => {
+    const list = slidesRef.current
+    const ranges = testRanges(list)
+    const units: Slide[][] = []
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i]
+      const r = s.type === 'testblock' ? ranges.find(x => x.headerId === s.id) : undefined
+      if (r) { units.push(list.slice(r.start, r.end + 1)); i = r.end } else units.push([s])
+    }
+    const from = units.findIndex(u => u[0].id === id)
+    const to = from + dir
+    if (from < 0 || to < 0 || to >= units.length) return
+    pushHistory()
+    const next = [...units]
+    ;[next[from], next[to]] = [next[to], next[from]]
+    setSlides(next.flat())
+  }
+  /** Back: from a test question to its test, from a slide to the list, from the list to My Decks */
+  const phoneBack = async () => {
+    if (phoneView === 'edit') {
+      if (phoneBlock) return phoneGo(phoneBlock)
+      setPhoneView('list')
+      return
+    }
+    // Save first; if that fails, ask before leaving the changes behind
+    if (!(await saveBeforeLeaving()) && (!storageBackend || !window.confirm('Your latest changes couldn’t be saved. Leave anyway?'))) return
+    navigate('/decks')
+  }
+  /** Adds a slide from the phone's Add sheet (at the end of the deck) and opens it */
+  const phoneAdd = (add: () => void) => {
+    add()
+    setPhoneSheet(null)
+    setPhoneReorder(false)
+    setPhoneView('edit')
+    requestAnimationFrame(() => phoneScrollRef.current?.scrollTo({ top: 0 }))
+  }
+  const canViewResults = !!currentDeckId || !!lastResults
+  const openResults = async () => {
+    if (!canViewResults) return
+    // Save first, so coming back shows the latest
+    if (!(await saveBeforeLeaving()) && (!storageBackend || !window.confirm('Your latest changes couldn’t be saved. Open Results anyway?'))) return
+    const targetId = deckIdRef.current ?? await saveDeck() ?? undefined
+    if (targetId) navigate(`/results/${targetId}`)
+  }
+
   /* ── PDF import ─────────────────────────────────────────────────────── */
 
   const importFile = useCallback(async (file: File) => {
@@ -2087,11 +2180,12 @@ export default function Create() {
   }
 
   /** The deck full screen as in a show: no session, no code, nothing saved. */
-  const startPreview = async () => {
+  const startPreview = async (opts?: { fromStart?: boolean }) => {
     setStartMenuOpen(false)
     if (slides.length === 0) return
     if (storageBackend) await saveBeforeLeaving()
-    const { show, startSlide } = toShow(isQuiz ? withLeaderboard(slides) : slides)
+    const { show, startSlide: here } = toShow(isQuiz ? withLeaderboard(slides) : slides)
+    const startSlide = opts?.fromStart === true ? 0 : here
     navigate('/present/preview', { state: { slides: show, deckTitle: deckTitleRef.current, startSlide, deckId: deckIdRef.current, isQuiz, quizAutoOff, preview: true, returnSessionCode: resumeCode } })
   }
 
@@ -2145,8 +2239,52 @@ export default function Create() {
 
   /* ── Render ─────────────────────────────────────────────────────────── */
 
+  // The open slide's editor — beside the slide list on a laptop, full screen on a phone
+  const editorBody = (
+    <>
+    {selectedSlide && (perSlideAnswers[selectedSlide.id] ?? 0) > 0 && (
+      <div className="mx-5 mt-4 flex items-start gap-2.5 rounded-xl border border-golden-sun/50 bg-golden-sun/10 px-4 py-2.5 text-sm text-midnight-sky-800">
+        <Clock className="mt-0.5 size-4 shrink-0 text-[#a07800]" />
+        <span><b>{perSlideAnswers[selectedSlide.id]} {perSlideAnswers[selectedSlide.id] === 1 ? 'person has' : 'people have'} already answered this</b> before the show. Changing the options can mix up the results.</span>
+      </div>
+    )}
+    {selectedSlide && (selectedSlide.type === 'testblock' || selectedSlide.type === 'testend') ? (() => {
+      const header = (selectedSlide.type === 'testend'
+        ? slides.find(s => s.id === (selectedSlide as TestEndSlide).blockId)
+        : selectedSlide) as TestHeaderSlide
+      const props = {
+        header,
+        slides,
+        focusAfter: selectedSlide.type === 'testend',
+        onUpdate: (patch: Partial<TestHeaderSlide>) => {
+          pushHistory()
+          const hid = selectedSlide.type === 'testend' ? (selectedSlide as TestEndSlide).blockId : selectedSlide.id
+          updateSlide(hid, patch)
+        },
+        onSelect: isPhone ? phoneGo : setSelectedId,
+        onAddQuestion: addTestQuestion,
+        onImportCsv: (headerId: string) => setCsvModal({ dest: blockKind(header), headerId }),
+        onMoveIn: moveIntoTest,
+        onDelete: requestDeleteSlide,
+      }
+      return blockKind(header) === 'survey' ? <SurveyBlockEditor key={header?.id} {...props} /> : <TestBlockEditor {...props} />
+    })() : selectedSlide ? (
+      (() => {
+        const r = testRanges(slides).find(x => x.memberIds.includes(selectedSlide.id))
+        return (
+          <TestQuestionCtx.Provider value={r ? { index: r.memberIds.indexOf(selectedSlide.id), count: r.memberIds.length, testTheme: (slides[r.start] as TestHeaderSlide).theme, survey: blockKind(slides[r.start]) === 'survey' } : null}>
+            <SlideEditor slide={selectedSlide} onUpdate={updateSlide} onSplitHtml={splitHtmlSlide} onPushHistory={pushHistory} />
+          </TestQuestionCtx.Provider>
+        )
+      })()
+    ) : (
+      <EmptyEditorState onImport={importFile} isImporting={isImporting} />
+    )}
+    </>
+  )
+
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-white">
+    <div className={cn('flex flex-col overflow-hidden bg-white', isPhone ? 'h-dvh' : 'h-screen')}>
 
       {/* ── Slide Sorter overlay ─────────────────────────────────────── */}
       {showSorter && (
@@ -2161,7 +2299,23 @@ export default function Create() {
         />
       )}
 
+      {/* ── Phone top bar: back, where you are, Save, More ─────────── */}
+      {isPhone && (
+        <PhoneTopBar
+          title={phoneView === 'list' ? null : phoneBlock ? `Question ${phonePos + 1} of ${phoneSiblings.length}` : `Slide ${phonePos + 1} of ${phoneSiblings.length}`}
+          deckTitle={deckTitle}
+          onDeckTitle={setDeckTitle}
+          backLabel={phoneView === 'list' ? 'Back to My Decks' : phoneBlock ? (blockKind(slides.find(x => x.id === phoneBlock)) === 'survey' ? 'Back to the survey' : 'Back to the test') : 'Back to your slides'}
+          onBack={() => void phoneBack()}
+          saveState={saveState}
+          hasDeckId={!!currentDeckId}
+          onSave={() => { if (saveState !== 'saving') void saveDeck() }}
+          onMore={() => setPhoneSheet('more')}
+        />
+      )}
+
       {/* ── Top bar ─────────────────────────────────────────────────── */}
+      {!isPhone && (
       <header className="relative z-30 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-midnight-sky-900 px-4">
         {/* Shimmer — contained so dropdown menus aren't clipped */}
         <div className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -2346,6 +2500,7 @@ export default function Create() {
           </div>
         </div>
       </header>
+      )}
 
       {/* ── Status strip: answers collected before the show, people in the room ── */}
       {(prework.groups.length > 0 || (resumeCode && viewerCount > 0)) && (
@@ -2497,7 +2652,7 @@ export default function Create() {
                   <span className="font-semibold text-midnight-sky-900">Live quiz {quizOnToast === 'auto' ? 'turned on' : 'is on'}.</span>{' '}
                   Live questions with a right answer score points.{' '}
                   {autoLeaderboardId.current
-                    ? 'A Leaderboard slide was added at the end of your deck. Drag it anywhere.'
+                    ? `A Leaderboard slide was added at the end of your deck. ${isPhone ? 'Move it with Reorder on your slide list.' : 'Drag it anywhere.'}`
                     : 'Your Leaderboard slide will show the winners.'}
                 </span>
                 <button
@@ -2667,7 +2822,157 @@ export default function Create() {
         )}
       </AnimatePresence>
 
+      {/* ── Phone: the slide list, or one slide at a time ────────────── */}
+      {isPhone && (
+        <>
+          <div ref={phoneScrollRef} className="scrollbar-panel flex flex-1 flex-col overflow-auto" style={{ background: '#f4f4f9' }}>
+            {phoneView === 'list' ? (
+              <PhoneSlideList
+                slides={slides}
+                top={phoneNav.top}
+                activeId={phoneBlock ?? phoneKey}
+                reorder={phoneReorder}
+                onToggleReorder={() => setPhoneReorder(v => !v)}
+                onOpen={phoneGo}
+                onMove={moveTopItem}
+              />
+            ) : selectedSlide && (selectedSlide.type === 'canvas' || selectedSlide.type === 'html') ? (
+              <PhoneLaptopOnly slide={selectedSlide} onDuplicate={() => duplicateSlide(selectedSlide.id)} onDelete={() => requestDeleteSlide(selectedSlide.id)} />
+            ) : editorBody}
+          </div>
+          <div className="flex shrink-0 gap-2.5 border-t border-midnight-sky-100 bg-white px-4 pb-[max(env(safe-area-inset-bottom),12px)] pt-3">
+            {phoneView === 'list' ? (
+              <button onClick={() => { setPhoneReorder(false); setPhoneSheet('add') }} className={cn(PHONE_FOOT_BTN, 'border-midnight-sky-900 bg-midnight-sky-900 text-white')}>
+                <Plus className="size-[18px]" />Add slide
+              </button>
+            ) : (
+              <>
+                <button onClick={() => phoneGo(phoneSiblings[phonePos - 1])} disabled={phonePos <= 0} className={PHONE_FOOT_BTN}>
+                  <ChevronLeft className="size-4" />Previous
+                </button>
+                <button onClick={() => setPhonePreview({ ids: phoneSiblings, startId: phoneKey })} className={PHONE_FOOT_BTN}>
+                  <Eye className="size-4" />Preview
+                </button>
+                <button onClick={() => phoneGo(phoneSiblings[phonePos + 1])} disabled={phonePos < 0 || phonePos >= phoneSiblings.length - 1}
+                  className={cn(PHONE_FOOT_BTN, 'border-midnight-sky-900 bg-midnight-sky-900 text-white')}>
+                  Next<ChevronRight className="size-4" />
+                </button>
+              </>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* ── Phone: More (everything from the laptop top bar) and Add slide ── */}
+      <AnimatePresence>
+        {isPhone && phoneSheet === 'more' && (
+          <PhoneSheet key="more" label="More" onClose={() => setPhoneSheet(null)}>
+            <button
+              onClick={() => { setPhoneSheet(null); startMain() }}
+              disabled={slides.length === 0 || isStarting}
+              className="flex h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-hot-pink text-base font-semibold text-white shadow-[0_6px_18px_-6px] shadow-hot-pink/70 transition active:scale-[0.98] disabled:opacity-40"
+            >
+              {isStarting ? <LoadingDots /> : <><Play className="size-4 fill-white" />{resumeCode ? `Resume ${resumeCode}` : 'Start Show'}</>}
+            </button>
+            {resumeCode && slides.length > 0 && (
+              <div className="mt-2 flex flex-col gap-2">
+                {prework.groups.filter(g => g.code !== resumeCode).map(g => (
+                  <button key={g.id} onClick={() => { setPhoneSheet(null); void startGroup(g) }} className={PHONE_SHEET_SUBBTN}>
+                    <Play className="size-3.5" />Carry on with {g.name}
+                  </button>
+                ))}
+                <button onClick={() => { setPhoneSheet(null); void startSession() }} className={PHONE_SHEET_SUBBTN}>
+                  <Plus className="size-3.5" />New show with a new code
+                </button>
+              </div>
+            )}
+            <div className="mt-2">
+              <PhoneSheetRow
+                icon={<BarChart2 className="size-[18px]" />} tone="bg-golden-sun/20 text-[#8a6700]" title="Results"
+                sub={canViewResults ? 'Answers from every session of this deck' : 'Save the deck first, then its results show here'}
+                disabled={!canViewResults || isSaving}
+                onClick={() => { setPhoneSheet(null); void openResults() }}
+              />
+              <PhoneSheetRow
+                icon={<Link2 className="size-[18px]" />} tone="bg-hot-pink/10 text-[#d40054]" title="Share before the show"
+                sub="Send a link so people answer some questions early"
+                disabled={slides.length === 0}
+                onClick={() => { setPhoneSheet(null); setShowShareBefore(true) }}
+              />
+              <PhoneSheetRow
+                icon={shareState === 'copied' ? <Check className="size-[18px]" /> : <Copy className="size-[18px]" />}
+                tone={shareState === 'copied' ? 'bg-fresh-green/15 text-[#1f9d3e]' : undefined}
+                title={shareState === 'copied' ? 'Link copied' : shareState === 'loading' ? 'Making the link…' : 'Copy deck link'}
+                sub={shareError ?? 'A colleague gets their own copy of this deck'}
+                disabled={slides.length === 0 || shareState === 'loading'}
+                onClick={() => void handleCopyLink()}
+                right={<span />}
+              />
+              <PhoneSheetRow
+                icon={<Trophy className="size-[18px]" />} tone={isQuiz ? 'bg-golden-sun/25 text-[#8a6700]' : undefined} title="Live quiz"
+                sub="Turns on by itself when you mark a right answer on a live multiple-choice question"
+                onClick={() => { setPhoneSheet(null); if (isQuiz) turnQuizOff(); else turnQuizOn(false) }}
+                switchOn={isQuiz}
+              />
+              <PhoneSheetRow
+                icon={<Eye className="size-[18px]" />} title="Preview the whole show" sub="See every slide as the big screen shows it, from slide 1"
+                disabled={slides.length === 0}
+                onClick={() => { setPhoneSheet(null); setPhonePreview({ ids: phoneNav.top.map(s => s.id), startId: phoneNav.top[0]?.id ?? null }) }}
+              />
+              <PhoneSheetRow
+                icon={<Download className="size-[18px]" />} title="Download a backup" sub="Keep a copy of the deck file"
+                disabled={slides.length === 0}
+                onClick={() => { setPhoneSheet(null); downloadDeckJSON(deckTitle, slides) }}
+              />
+            </div>
+            <div className="mt-3 flex gap-2.5">
+              <button onClick={undoSlides} disabled={!canUndo} className={PHONE_FOOT_BTN}><Undo2 className="size-4" />Undo</button>
+              <button onClick={redoSlides} disabled={!canRedo} className={PHONE_FOOT_BTN}><Redo2 className="size-4" />Redo</button>
+            </div>
+            {phoneView === 'edit' && selectedSlide && selectedSlide.type !== 'testend' && (() => {
+              const noun = selectedSlide.type === 'testblock' ? (blockKind(selectedSlide) === 'survey' ? 'survey' : 'test') : phoneBlock ? 'question' : 'slide'
+              return (
+                <>
+                  <p className="mb-1 mt-5 px-1 text-[11.5px] font-semibold uppercase tracking-wider text-midnight-sky-500">This {noun}</p>
+                  <div className="flex gap-2.5">
+                    <button onClick={() => { setPhoneSheet(null); duplicateSlide(selectedSlide.id) }} className={PHONE_FOOT_BTN}><Copy className="size-4" />Make a copy</button>
+                    <button onClick={() => { setPhoneSheet(null); requestDeleteSlide(selectedSlide.id) }} className={cn(PHONE_FOOT_BTN, 'border-[#ffc2d8] text-[#d40054]')}><Trash2 className="size-4" />Delete</button>
+                  </div>
+                </>
+              )
+            })()}
+          </PhoneSheet>
+        )}
+        {isPhone && phonePreview && (
+          <PhonePreview key="preview" slides={slides} ids={phonePreview.ids} startId={phonePreview.startId} onClose={() => setPhonePreview(null)} />
+        )}
+        {isPhone && phoneSheet === 'add' && (
+          <PhoneSheet key="add" label="Add a slide" title="Add a slide" onClose={() => setPhoneSheet(null)}>
+            <PhoneAddGroup label="Questions">
+              {QTYPES.map(q => (
+                <PhoneAddTile key={q.type} icon={q.icon} label={q.label} tone={PHONE_Q_TONE[q.type]} onClick={() => phoneAdd(() => addQuestion(q.type))} />
+              ))}
+            </PhoneAddGroup>
+            <PhoneAddGroup label="Content">
+              {CONTENT_TEMPLATES.map(t => (
+                <PhoneAddTile key={t.template} icon={t.icon} label={t.label} onClick={() => phoneAdd(() => addContent(t.template))} />
+              ))}
+              <PhoneAddTile icon={<Trophy className="size-4" />} label="Leaderboard" tone="bg-golden-sun/20 text-[#8a6700]" onClick={() => phoneAdd(() => addLeaderboard())} />
+            </PhoneAddGroup>
+            <PhoneAddGroup label="Blocks">
+              <PhoneAddTile icon={<ClipboardCheck className="size-4" />} label="Self-paced test" tone="bg-golden-sun text-midnight-sky-900" frame="border-golden-sun/60 bg-golden-sun/[0.08]" onClick={() => phoneAdd(() => addTestBlock())} />
+              <PhoneAddTile icon={<ClipboardList className="size-4" />} label="Survey" tone="bg-hot-pink/12 text-[#d40054]" frame="border-hot-pink/35 bg-hot-pink/[0.05]" onClick={() => phoneAdd(() => addSurveyBlock())} />
+            </PhoneAddGroup>
+            <PhoneAddGroup label="On a laptop">
+              <PhoneAddTile icon={<Laptop className="size-4" />} label="Custom slide" sub="Open on a laptop" disabled />
+              <PhoneAddTile icon={<Laptop className="size-4" />} label="Import slides" sub="Open on a laptop" disabled />
+            </PhoneAddGroup>
+          </PhoneSheet>
+        )}
+      </AnimatePresence>
+
       {/* ── Main area ───────────────────────────────────────────────── */}
+      {!isPhone && (
       <div className="flex flex-1 overflow-hidden">
 
         {/* Left: slide panel */}
@@ -2697,46 +3002,10 @@ export default function Create() {
 
         {/* Right: editor */}
         <div className="scrollbar-panel flex flex-1 flex-col overflow-auto" style={{ background: '#f8f7f5' }}>
-          {selectedSlide && (perSlideAnswers[selectedSlide.id] ?? 0) > 0 && (
-            <div className="mx-5 mt-4 flex items-start gap-2.5 rounded-xl border border-golden-sun/50 bg-golden-sun/10 px-4 py-2.5 text-sm text-midnight-sky-800">
-              <Clock className="mt-0.5 size-4 shrink-0 text-[#a07800]" />
-              <span><b>{perSlideAnswers[selectedSlide.id]} {perSlideAnswers[selectedSlide.id] === 1 ? 'person has' : 'people have'} already answered this</b> before the show. Changing the options can mix up the results.</span>
-            </div>
-          )}
-          {selectedSlide && (selectedSlide.type === 'testblock' || selectedSlide.type === 'testend') ? (() => {
-            const header = (selectedSlide.type === 'testend'
-              ? slides.find(s => s.id === (selectedSlide as TestEndSlide).blockId)
-              : selectedSlide) as TestHeaderSlide
-            const props = {
-              header,
-              slides,
-              focusAfter: selectedSlide.type === 'testend',
-              onUpdate: (patch: Partial<TestHeaderSlide>) => {
-                pushHistory()
-                const hid = selectedSlide.type === 'testend' ? (selectedSlide as TestEndSlide).blockId : selectedSlide.id
-                updateSlide(hid, patch)
-              },
-              onSelect: setSelectedId,
-              onAddQuestion: addTestQuestion,
-              onImportCsv: (headerId: string) => setCsvModal({ dest: blockKind(header), headerId }),
-              onMoveIn: moveIntoTest,
-              onDelete: requestDeleteSlide,
-            }
-            return blockKind(header) === 'survey' ? <SurveyBlockEditor key={header?.id} {...props} /> : <TestBlockEditor {...props} />
-          })() : selectedSlide ? (
-            (() => {
-              const r = testRanges(slides).find(x => x.memberIds.includes(selectedSlide.id))
-              return (
-                <TestQuestionCtx.Provider value={r ? { index: r.memberIds.indexOf(selectedSlide.id), count: r.memberIds.length, testTheme: (slides[r.start] as TestHeaderSlide).theme, survey: blockKind(slides[r.start]) === 'survey' } : null}>
-                  <SlideEditor slide={selectedSlide} onUpdate={updateSlide} onSplitHtml={splitHtmlSlide} onPushHistory={pushHistory} />
-                </TestQuestionCtx.Provider>
-              )
-            })()
-          ) : (
-            <EmptyEditorState onImport={importFile} isImporting={isImporting} />
-          )}
+          {editorBody}
         </div>
       </div>
+      )}
     </div>
   )
 }
@@ -2792,8 +3061,9 @@ const SAVE_KEY = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navi
 
 /** The top bar's Save button: shows whether everything is saved, and saves
  *  when pressed. A tip on hover tells people about the keyboard shortcut. */
-function SaveButton({ state, onSave }: { state: SaveState; onSave: () => void }) {
-  const tip = state === 'unsaved' ? 'Save your changes'
+function SaveButton({ state, onSave, compact = false }: { state: SaveState; onSave: () => void; compact?: boolean }) {
+  const tip = compact ? null
+    : state === 'unsaved' ? 'Save your changes'
     : state === 'saved' ? 'Everything is saved. It also saves by itself as you work.'
     : state === 'failed' ? 'The last save didn’t work. Press to try again.'
     : null
@@ -2803,7 +3073,8 @@ function SaveButton({ state, onSave }: { state: SaveState; onSave: () => void })
         onClick={onSave}
         aria-label={state === 'saved' ? 'Saved' : state === 'saving' ? 'Saving' : 'Save'}
         className={cn(
-          'relative flex h-8 min-w-[5.75rem] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-sm font-medium transition',
+          'relative flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap border font-medium transition',
+          compact ? 'h-9 min-w-[4.6rem] rounded-xl px-2.5 text-[13px]' : 'h-8 min-w-[5.75rem] rounded-lg px-3 text-sm',
           state === 'unsaved' && 'border-white/35 bg-white/[0.1] text-white hover:border-white/50 hover:bg-white/[0.16]',
           state === 'saving' && 'cursor-default border-white/15 bg-white/[0.04] text-white/70',
           state === 'saved' && 'border-white/10 bg-transparent text-white/55 hover:border-white/25 hover:text-white/80',
@@ -5127,7 +5398,7 @@ function MCQEditor({ slide, onUpdate, onPushHistory }: {
           Results display
           <span className="ml-1.5 font-light text-midnight-sky-500">how results appear on the big screen</span>
         </label>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {([
             { type: 'bar'   as const, label: 'Bar chart', icon: <BarChart2 className="size-3.5" /> },
             { type: 'pie'   as const, label: 'Pie chart',  icon: <PieChart  className="size-3.5" /> },
@@ -5145,7 +5416,7 @@ function MCQEditor({ slide, onUpdate, onPushHistory }: {
                 key={v.type}
                 onClick={() => onUpdate({ vizType: v.type })}
                 className={cn(
-                  'flex items-center gap-1.5 rounded-xl border px-3 py-2 text-sm transition-all',
+                  'flex items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 py-2 text-sm transition-all',
                   vizType === v.type
                     ? 'border-sky-blue bg-sky-blue/10 font-medium text-sky-blue'
                     : 'border-midnight-sky-200 text-midnight-sky-500 hover:border-midnight-sky-400 hover:text-midnight-sky-700',
@@ -8105,5 +8376,404 @@ function TestMarking({ slide, onUpdate }: { slide: QuestionSlide; onUpdate: (pat
         className="w-full resize-none overflow-hidden rounded-xl leading-relaxed border border-midnight-sky-200 bg-white px-3.5 py-2.5 text-sm text-midnight-sky-800 placeholder:text-midnight-sky-400 focus:border-golden-sun focus:outline-none focus:ring-2 focus:ring-golden-sun/20"
       />
     </div>
+  )
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+   Phone layout — the top bar, the slide list, the bottom sheets and the
+   note for slides that are changed on a laptop. Only used on phone-sized
+   screens; the laptop editor doesn't use any of this.
+   ───────────────────────────────────────────────────────────────────────── */
+
+const PHONE_FOOT_BTN = 'flex h-12 flex-1 items-center justify-center gap-1.5 rounded-2xl border border-midnight-sky-200 bg-white px-2 text-[15px] font-semibold text-midnight-sky-900 transition active:scale-[0.98] disabled:opacity-35'
+const PHONE_SHEET_SUBBTN = 'flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-hot-pink/30 bg-hot-pink/[0.04] text-sm font-semibold text-[#d40054] transition active:scale-[0.98]'
+const PHONE_Q_TONE: Record<QType, string> = {
+  mcq:       'bg-sky-blue/12 text-[#0086c4]',
+  wordcloud: 'bg-fresh-green/15 text-[#1f9d3e]',
+  openended: 'bg-golden-sun/20 text-[#8a6700]',
+  rating:    'bg-hot-pink/10 text-[#d40054]',
+  ranking:   'bg-sky-blue/12 text-[#0086c4]',
+}
+
+function PhoneTopBar({ title, deckTitle, onDeckTitle, backLabel, onBack, saveState, hasDeckId, onSave, onMore }: {
+  /** "Slide 2 of 6" while editing; null on the slide list (the deck title shows, and can be renamed) */
+  title: string | null
+  deckTitle: string
+  onDeckTitle: (t: string) => void
+  backLabel: string
+  onBack: () => void
+  saveState: SaveState
+  hasDeckId: boolean
+  onSave: () => void
+  onMore: () => void
+}) {
+  const status = saveState === 'saving' ? 'Saving…'
+    : saveState === 'failed' ? 'Couldn’t save. Tap Save.'
+    : saveState === 'unsaved' ? (hasDeckId ? 'Unsaved changes' : 'Not saved yet')
+    : 'All changes saved'
+  return (
+    <header className="relative z-30 flex h-14 shrink-0 items-center gap-1.5 border-b border-white/10 bg-midnight-sky-900 pl-1 pr-2.5">
+      <button onClick={onBack} aria-label={backLabel} title={backLabel}
+        className="flex size-10 shrink-0 items-center justify-center rounded-xl text-white/85 transition active:bg-white/10">
+        <ArrowLeft className="size-5" />
+      </button>
+      <div className="min-w-0 flex-1 leading-tight">
+        {title === null ? (
+          <input
+            value={deckTitle}
+            onChange={e => onDeckTitle(e.target.value)}
+            aria-label="Deck title"
+            className="w-full truncate border-b border-transparent bg-transparent text-[15px] font-semibold text-white outline-none focus:border-hot-pink"
+          />
+        ) : (
+          <p className="truncate text-[15px] font-semibold text-white">{title}</p>
+        )}
+        <p aria-live="polite" className={cn('flex items-center gap-1 truncate text-[11px]', saveState === 'failed' ? 'text-red-300' : 'text-white/55')}>
+          {saveState === 'saved' && <Check className="size-3 shrink-0 text-fresh-green" />}
+          {status}
+        </p>
+      </div>
+      <SaveButton compact state={saveState} onSave={onSave} />
+      <button onClick={onMore}
+        className="flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-white/20 bg-white/[0.05] px-2.5 text-[13px] font-semibold text-white transition active:bg-white/10">
+        <MoreHorizontal className="size-4" />More
+      </button>
+    </header>
+  )
+}
+
+/** What a slide is and what it says, for a row in the phone's slide list. */
+function phoneSlideInfo(s: Slide, slides: Slide[]): { kind: string; title: string; sub?: string; tone: string } {
+  const plain = 'bg-midnight-sky-100 text-midnight-sky-700'
+  if (s.type === 'testblock') {
+    const h = s as TestHeaderSlide
+    const n = testRanges(slides).find(r => r.headerId === h.id)?.memberIds.length ?? 0
+    const qs = `${n} question${n === 1 ? '' : 's'}`
+    return blockKind(h) === 'survey'
+      ? { kind: 'Survey', title: h.title?.trim() || 'Survey', sub: qs, tone: 'bg-hot-pink/10 text-[#d40054]' }
+      : { kind: 'Self-paced test', title: 'Self-paced test', sub: `${qs} · ${h.timeLimit} min`, tone: 'bg-golden-sun/20 text-[#8a6700]' }
+  }
+  const q = QTYPES.find(t => t.type === s.type)
+  if (q) return { kind: q.label, title: (s as QuestionSlide).question?.trim() || 'Untitled question', tone: PHONE_Q_TONE[q.type] }
+  switch (s.type) {
+    case 'content': {
+      const c = s as ContentSlide
+      const label = CONTENT_TEMPLATES.find(t => t.template === c.template)?.label ?? 'Content'
+      return { kind: label, title: (c.title ?? '').trim() || (c.body ?? '').split('\n')[0].trim() || label, tone: plain }
+    }
+    case 'canvas': {
+      const text = (s as CanvasSlide).elements?.find(e => e.kind === 'text') as CanvasTextEl | undefined
+      const t = text?.html.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim()
+      return { kind: 'Custom slide', title: t || 'Custom slide', tone: plain }
+    }
+    case 'html': {
+      const h = s as HtmlSlide
+      const part = h.slideTotal && h.slideTotal > 1 ? ` · ${(h.slideIndex ?? 0) + 1} of ${h.slideTotal}` : ''
+      return { kind: 'HTML slide', title: `${h.fileName || 'HTML slide'}${part}`, tone: plain }
+    }
+    case 'pdf':         return { kind: 'PDF page', title: `Page ${(s as PdfSlide).pageNum}`, tone: plain }
+    case 'image':       return { kind: 'Image', title: (s as ImageSlide).fileName || 'Image', tone: plain }
+    case 'video':       return { kind: 'Video', title: (s as VideoSlide).fileName || 'Video', tone: plain }
+    case 'leaderboard': return { kind: 'Leaderboard', title: 'Top 10 scores so far', tone: 'bg-golden-sun/20 text-[#8a6700]' }
+    default:            return { kind: 'Slide', title: 'Slide', tone: plain }
+  }
+}
+
+function PhoneThumb({ slide }: { slide: Slide }) {
+  if (slide.type === 'testblock') {
+    const survey = blockKind(slide) === 'survey'
+    return (
+      <span className={cn('flex aspect-video w-[84px] shrink-0 items-center justify-center rounded-lg', survey ? 'bg-hot-pink/12 text-[#d40054]' : 'bg-golden-sun text-midnight-sky-900')}>
+        {survey ? <ClipboardList className="size-5" /> : <ClipboardCheck className="size-5" />}
+      </span>
+    )
+  }
+  return <span className="block aspect-video w-[84px] shrink-0 overflow-hidden rounded-lg bg-midnight-sky-800">{renderThumbContent(slide)}</span>
+}
+
+function PhoneSlideList({ slides, top, activeId, reorder, onToggleReorder, onOpen, onMove }: {
+  slides: Slide[]
+  /** The rows: every slide, with a test or survey as one row */
+  top: Slide[]
+  activeId: string | null | undefined
+  reorder: boolean
+  onToggleReorder: () => void
+  onOpen: (id: string) => void
+  onMove: (id: string, dir: -1 | 1) => void
+}) {
+  if (top.length === 0) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center px-8 py-12 text-center">
+        <span className="flex size-14 items-center justify-center rounded-2xl bg-white shadow-sm">
+          <FileText className="size-6 text-midnight-sky-400" />
+        </span>
+        <p className="mt-4 text-base font-semibold text-midnight-sky-900">No slides yet</p>
+        <p className="mt-1.5 max-w-xs text-sm leading-relaxed text-midnight-sky-500">
+          Tap <b className="font-semibold text-midnight-sky-700">Add slide</b> to add a question, a test or a survey.
+          To bring in slides from a PDF, PowerPoint or HTML file, open this deck on a laptop.
+        </p>
+      </div>
+    )
+  }
+  return (
+    <div className="px-4 pb-6 pt-4">
+      <div className="mb-3 flex items-center justify-between px-0.5">
+        <p className="text-[15px] font-semibold text-midnight-sky-900">
+          Slides <span className="font-normal text-midnight-sky-500">· {top.length}</span>
+        </p>
+        {top.length > 1 && (
+          <button onClick={onToggleReorder}
+            className={cn('flex h-9 items-center gap-1.5 rounded-xl border px-3 text-[13px] font-semibold transition',
+              reorder ? 'border-midnight-sky-900 bg-midnight-sky-900 text-white' : 'border-midnight-sky-200 bg-white text-midnight-sky-800')}>
+            {reorder ? <><Check className="size-4" />Done</> : <><ArrowUpDown className="size-4" />Reorder</>}
+          </button>
+        )}
+      </div>
+      {reorder && <p className="mb-3 px-0.5 text-[13px] text-midnight-sky-500">Use the arrows to move a slide up or down. A test or survey moves with all its questions.</p>}
+      <div className="flex flex-col gap-2.5">
+        {top.map((s, i) => {
+          const info = phoneSlideInfo(s, slides)
+          return (
+            <div key={s.id} data-phone-slide={s.id}
+              className={cn('flex items-center gap-2 rounded-2xl border bg-white py-2.5 pl-2 pr-2', s.id === activeId ? 'border-hot-pink ring-1 ring-hot-pink' : 'border-midnight-sky-150')}>
+              <button onClick={() => onOpen(s.id)} disabled={reorder} className="flex min-w-0 flex-1 items-center gap-2.5 text-left">
+                <span className="w-5 shrink-0 text-center text-[13px] font-semibold text-midnight-sky-500">{i + 1}</span>
+                <PhoneThumb slide={s} />
+                <span className="min-w-0 flex-1">
+                  <span className={cn('mb-0.5 inline-block rounded-full px-2 py-px text-[10.5px] font-semibold', info.tone)}>{info.kind}</span>
+                  <span className="line-clamp-2 block text-[13.5px] leading-snug text-midnight-sky-900">{info.title}</span>
+                  {info.sub && <span className="block text-xs text-midnight-sky-500">{info.sub}</span>}
+                </span>
+              </button>
+              {reorder ? (
+                <span className="flex shrink-0 flex-col gap-1">
+                  <button aria-label="Move up" onClick={() => onMove(s.id, -1)} disabled={i === 0}
+                    className="flex size-9 items-center justify-center rounded-xl border border-midnight-sky-200 text-midnight-sky-700 transition active:bg-midnight-sky-50 disabled:opacity-25">
+                    <ArrowUp className="size-4" />
+                  </button>
+                  <button aria-label="Move down" onClick={() => onMove(s.id, 1)} disabled={i === top.length - 1}
+                    className="flex size-9 items-center justify-center rounded-xl border border-midnight-sky-200 text-midnight-sky-700 transition active:bg-midnight-sky-50 disabled:opacity-25">
+                    <ArrowDown className="size-4" />
+                  </button>
+                </span>
+              ) : (
+                <ChevronRight className="size-4 shrink-0 text-midnight-sky-300" />
+              )}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+/** A panel that slides up from the bottom of the phone screen. */
+function PhoneSheet({ label, title, onClose, children }: { label: string; title?: string; onClose: () => void; children: ReactNode }) {
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeRef.current() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+  return (
+    <motion.div className="fixed inset-0 z-50" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
+      <div className="absolute inset-0 bg-midnight-sky-900/50" onClick={onClose} />
+      <motion.div
+        role="dialog" aria-modal="true" aria-label={label}
+        initial={{ y: '100%' }} animate={{ y: 0 }} exit={{ y: '100%' }}
+        transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+        className="absolute inset-x-0 bottom-0 max-h-[88dvh] overflow-y-auto rounded-t-3xl bg-white px-4 pb-[max(env(safe-area-inset-bottom),20px)] pt-2.5 shadow-[0_-10px_30px_rgba(0,0,40,0.25)]"
+      >
+        <div className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-midnight-sky-200" />
+        {title && (
+          <div className="mb-1 flex items-center justify-between px-1">
+            <p className="text-[17px] font-semibold text-midnight-sky-900">{title}</p>
+            <button onClick={onClose} aria-label="Close" className="flex size-8 items-center justify-center rounded-full bg-midnight-sky-100 text-midnight-sky-500">
+              <X className="size-4" />
+            </button>
+          </div>
+        )}
+        {children}
+      </motion.div>
+    </motion.div>
+  )
+}
+
+function PhoneSheetRow({ icon, tone, title, sub, onClick, disabled = false, right, switchOn }: {
+  icon: ReactNode; tone?: string; title: string; sub?: string; onClick: () => void
+  disabled?: boolean; right?: ReactNode
+  /** Shows an on/off switch on the right instead of an arrow */
+  switchOn?: boolean
+}) {
+  return (
+    <button onClick={onClick} disabled={disabled}
+      {...(switchOn !== undefined ? { role: 'switch', 'aria-checked': switchOn } : {})}
+      className="flex w-full items-center gap-3 border-t border-midnight-sky-100 px-1 py-3 text-left transition first:border-t-0 active:bg-midnight-sky-50 disabled:opacity-40">
+      <span className={cn('flex size-10 shrink-0 items-center justify-center rounded-xl', tone ?? 'bg-midnight-sky-100 text-midnight-sky-800')}>{icon}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[15px] font-semibold text-midnight-sky-900">{title}</span>
+        {sub && <span className="block text-xs leading-snug text-midnight-sky-500">{sub}</span>}
+      </span>
+      {switchOn !== undefined ? (
+        <span className={cn('relative h-[26px] w-11 shrink-0 rounded-full transition-colors', switchOn ? 'bg-golden-sun' : 'bg-midnight-sky-300')}>
+          <span className={cn('absolute top-[3px] size-5 rounded-full bg-white shadow transition-all', switchOn ? 'left-[21px]' : 'left-[3px]')} />
+        </span>
+      ) : right ?? <ChevronRight className="size-4 shrink-0 text-midnight-sky-300" />}
+    </button>
+  )
+}
+
+function PhoneAddGroup({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="mt-3">
+      <p className="mb-2 px-1 text-[11.5px] font-semibold uppercase tracking-wider text-midnight-sky-500">{label}</p>
+      <div className="grid grid-cols-2 gap-2">{children}</div>
+    </div>
+  )
+}
+
+function PhoneAddTile({ icon, label, sub, tone, frame, onClick, disabled = false }: {
+  icon: ReactNode; label: string; sub?: string; tone?: string; frame?: string; onClick?: () => void; disabled?: boolean
+}) {
+  return (
+    <button onClick={onClick} disabled={disabled}
+      className={cn('flex min-h-[52px] items-center gap-2.5 rounded-2xl border px-2.5 py-2 text-left transition active:scale-[0.98]',
+        disabled ? 'border-dashed border-midnight-sky-300 bg-midnight-sky-50 text-midnight-sky-500' : frame ?? 'border-midnight-sky-150 bg-white text-midnight-sky-900')}>
+      <span className={cn('flex size-8 shrink-0 items-center justify-center rounded-lg', disabled ? 'bg-midnight-sky-150 text-midnight-sky-500' : tone ?? 'bg-midnight-sky-100 text-midnight-sky-800')}>{icon}</span>
+      <span className="min-w-0">
+        <span className="block text-[14px] font-medium leading-tight">{label}</span>
+        {sub && <span className="block text-[11px] leading-tight">{sub}</span>}
+      </span>
+    </button>
+  )
+}
+
+/** Custom and imported HTML slides are changed on a laptop: on a phone they
+ *  show as they look, with a clear note instead of an editor that won't fit. */
+function PhoneLaptopOnly({ slide, onDuplicate, onDelete }: { slide: Slide; onDuplicate: () => void; onDelete: () => void }) {
+  const custom = slide.type === 'canvas'
+  return (
+    <div className="px-4 py-4">
+      <div className="rounded-2xl bg-white p-4 shadow-[0_2px_16px_-2px_rgba(0,0,121,0.09)]">
+        <span className="inline-flex rounded-full bg-midnight-sky-100 px-3 py-1 text-xs font-bold text-midnight-sky-800">{custom ? 'Custom slide' : 'HTML slide'}</span>
+        <div className="mt-3 aspect-video w-full overflow-hidden rounded-xl bg-midnight-sky-800">{renderThumbContent(slide)}</div>
+        <div className="mt-3 flex gap-3 rounded-2xl bg-midnight-sky-50 p-4">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-white text-midnight-sky-800"><Laptop className="size-5" /></span>
+          <div>
+            <p className="text-[15px] font-semibold text-midnight-sky-900">{custom ? 'Designed on a laptop' : 'Imported on a laptop'}</p>
+            <p className="mt-0.5 text-[13px] leading-relaxed text-midnight-sky-600">
+              You can preview this slide, copy it or delete it here. To change it, open this deck on a laptop.
+            </p>
+          </div>
+        </div>
+        <div className="mt-3 flex gap-2.5">
+          <button onClick={onDuplicate} className={PHONE_FOOT_BTN}><Copy className="size-4" />Make a copy</button>
+          <button onClick={onDelete} className={cn(PHONE_FOOT_BTN, 'border-[#ffc2d8] text-[#d40054]')}><Trash2 className="size-4" />Delete</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** One slide as it looks on the big screen, sized to fit a phone. */
+function PhoneSlidePreview({ slide, slides }: { slide: Slide; slides: Slide[] }) {
+  const ranges = testRanges(slides)
+  const box = 'relative aspect-video w-full overflow-hidden rounded-2xl'
+  if (QTYPES.some(t => t.type === slide.type)) {
+    const q = slide as QuestionSlide
+    const r = ranges.find(x => x.memberIds.includes(q.id))
+    const theme = r
+      ? (TEST_THEMES.some(t => t.id === q.theme) ? q.theme : (slides[r.start] as TestHeaderSlide).theme ?? 'navy')
+      : q.theme
+    return <SlidePreviewCard slide={{ ...q, theme }} />
+  }
+  if (slide.type === 'content') return <div className="overflow-hidden rounded-2xl"><ContentSlidePreview slide={slide as ContentSlide} /></div>
+  if (slide.type === 'testblock') {
+    const h = slide as TestHeaderSlide
+    const th = testTheme(h.theme)
+    const n = ranges.find(x => x.headerId === h.id)?.memberIds.length ?? 0
+    const survey = blockKind(h) === 'survey'
+    return (
+      <div className={cn(box, 'flex flex-col items-center justify-center px-6 text-center')} style={{ background: th.fill ?? th.bg, color: th.fg }}>
+        <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.2em]" style={{ color: th.accent }}>
+          {survey ? <ClipboardList className="size-3" /> : <ClipboardCheck className="size-3" />}{survey ? 'Survey' : 'Self-paced test'}
+        </p>
+        <p className="mt-1.5 text-lg font-extrabold leading-tight tracking-tight">
+          {survey ? (h.title?.trim() || 'Survey') : `${n} question${n !== 1 ? 's' : ''} · ${h.timeLimit} minutes`}
+        </p>
+        <p className="mt-1 text-xs opacity-75">{survey ? `${n} question${n !== 1 ? 's' : ''} · answer on your phone` : 'Answer on your phone, at your own pace'}</p>
+        <span className="mt-3 rounded-lg px-3 py-1 text-[11px] font-extrabold" style={{ backgroundColor: th.start, color: th.startInk }}>{survey ? 'Scan to answer' : 'Start test'}</span>
+      </div>
+    )
+  }
+  if (slide.type === 'leaderboard') {
+    const bg = (slide as LeaderboardSlide).bg ?? { type: 'color' as const, value: '#000079' }
+    const style: React.CSSProperties = bg.type === 'color' ? { backgroundColor: bg.value } : bg.type === 'gradient' ? { backgroundImage: bg.value } : { backgroundImage: `url(${bg.value})`, backgroundSize: 'cover', backgroundPosition: 'center' }
+    return (
+      <div className={cn(box, 'flex flex-col items-center justify-center gap-2 text-center')} style={style}>
+        <div className="flex items-center gap-2">
+          <Trophy className="size-5 text-golden-sun" />
+          <span className="text-lg font-extrabold tracking-tight text-white">LEADERBOARD</span>
+          <Trophy className="size-5 text-golden-sun" />
+        </div>
+        <p className="text-[11px] font-light text-white/60">Top 10 scores appear here during a live session</p>
+      </div>
+    )
+  }
+  return <div className={cn(box, 'bg-midnight-sky-800')}>{renderThumbContent(slide)}</div>
+}
+
+/** Full-screen preview on a phone: the slides as the big screen shows them,
+ *  one at a time, without leaving the editor. */
+function PhonePreview({ slides, ids, startId, onClose }: { slides: Slide[]; ids: string[]; startId: string | null; onClose: () => void }) {
+  const [i, setI] = useState(() => Math.max(0, ids.indexOf(startId ?? '')))
+  const slide = slides.find(s => s.id === ids[i])
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeRef.current()
+      if (e.key === 'ArrowRight') setI(v => Math.min(ids.length - 1, v + 1))
+      if (e.key === 'ArrowLeft') setI(v => Math.max(0, v - 1))
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [ids.length])
+  return (
+    <motion.div role="dialog" aria-modal="true" aria-label="Preview"
+      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}
+      className="fixed inset-0 z-50 flex flex-col bg-[#08081c] text-white">
+      <div className="flex shrink-0 items-center justify-between gap-3 px-4 pb-2 pt-[max(env(safe-area-inset-top),14px)]">
+        <div className="min-w-0">
+          <p className="text-[15px] font-semibold">Preview <span className="font-normal text-white/55">· {i + 1} of {ids.length}</span></p>
+          <p className="truncate text-xs text-white/55">How it looks on the big screen</p>
+        </div>
+        <button onClick={onClose} aria-label="Close preview" className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-white/10 transition active:bg-white/20">
+          <X className="size-5" />
+        </button>
+      </div>
+      <div className="flex min-h-0 flex-1 items-center justify-center px-3">
+        <div className="w-full" style={{ maxWidth: 'calc((100dvh - 170px) * 16 / 9)' }}>
+          {slide && <PhoneSlidePreview slide={slide} slides={slides} />}
+        </div>
+      </div>
+      <div className="flex shrink-0 flex-col items-center gap-3 px-4 pb-[max(env(safe-area-inset-bottom),16px)] pt-2">
+        <div className="flex items-center gap-5">
+          <button onClick={() => setI(v => Math.max(0, v - 1))} disabled={i === 0} aria-label="Previous slide"
+            className="flex size-12 items-center justify-center rounded-full bg-white/10 transition active:bg-white/20 disabled:opacity-25">
+            <ChevronLeft className="size-5" />
+          </button>
+          <span className="min-w-[4.5rem] text-center text-sm tabular-nums text-white/70">{i + 1} / {ids.length}</span>
+          <button onClick={() => setI(v => Math.min(ids.length - 1, v + 1))} disabled={i >= ids.length - 1} aria-label="Next slide"
+            className="flex size-12 items-center justify-center rounded-full bg-white/10 transition active:bg-white/20 disabled:opacity-25">
+            <ChevronRight className="size-5" />
+          </button>
+        </div>
+        <p className="flex items-center gap-2 text-xs text-white/50 landscape:hidden">
+          <Smartphone className="size-3.5 -rotate-90" />Turn your phone sideways for a bigger preview
+        </p>
+      </div>
+    </motion.div>
   )
 }
