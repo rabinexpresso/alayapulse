@@ -2863,6 +2863,19 @@ export default function Create() {
         </>
       )}
 
+      {/* ── Phone: the show is starting (the More panel has closed) ──── */}
+      <AnimatePresence>
+        {isPhone && isStarting && (
+          <motion.div key="starting" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            role="status" aria-live="polite"
+            className="fixed inset-0 z-[60] flex flex-col items-center justify-center gap-3 bg-midnight-sky-900/95 px-8 text-center text-white">
+            <Loader2 className="size-9 animate-spin text-hot-pink" />
+            <p className="text-lg font-semibold">Starting your show…</p>
+            <p className="max-w-xs text-sm text-white/60">Saving your slides and getting the room ready. This can take a few seconds on mobile data.</p>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* ── Phone: More (everything from the laptop top bar) and Add slide ── */}
       <AnimatePresence>
         {isPhone && phoneSheet === 'more' && (
@@ -8686,9 +8699,9 @@ function PhoneSlidePreview({ slide, slides }: { slide: Slide; slides: Slide[] })
     const theme = r
       ? (TEST_THEMES.some(t => t.id === q.theme) ? q.theme : (slides[r.start] as TestHeaderSlide).theme ?? 'navy')
       : q.theme
-    return <SlidePreviewCard slide={{ ...q, theme }} />
+    return <ScaledSlide><SlidePreviewCard slide={{ ...q, theme }} /></ScaledSlide>
   }
-  if (slide.type === 'content') return <div className="overflow-hidden rounded-2xl"><ContentSlidePreview slide={slide as ContentSlide} /></div>
+  if (slide.type === 'content') return <ScaledSlide><ContentSlidePreview slide={slide as ContentSlide} /></ScaledSlide>
   if (slide.type === 'testblock') {
     const h = slide as TestHeaderSlide
     const th = testTheme(h.theme)
@@ -8722,6 +8735,30 @@ function PhoneSlidePreview({ slide, slides }: { slide: Slide; slides: Slide[] })
     )
   }
   return <div className={cn(box, 'bg-midnight-sky-800')}>{renderThumbContent(slide)}</div>
+}
+
+/** Draws a slide preview at the width it was designed for (the laptop
+ *  editor's preview) and shrinks it to fit, so nothing spills out of the
+ *  slide on a narrow phone and the text keeps its proportions. */
+function ScaledSlide({ width = 640, children }: { width?: number; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [scale, setScale] = useState(0.5)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const fit = () => setScale(el.clientWidth / width)
+    fit()
+    const ro = new ResizeObserver(fit)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [width])
+  return (
+    <div ref={ref} data-phone-preview-slide className="relative aspect-video w-full overflow-hidden rounded-2xl">
+      <div className="absolute left-0 top-0" style={{ width, transform: `scale(${scale})`, transformOrigin: 'top left' }}>
+        {children}
+      </div>
+    </div>
+  )
 }
 
 /** Full-screen preview on a phone: the slides as the big screen shows them,

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react'
+import { useIsPhone } from '@/lib/useIsPhone'
 import { PersistentHtmlIframe } from '@/components/PersistentHtmlIframe'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -279,6 +280,7 @@ export default function Present() {
   const { sessionId } = useParams()
   const navigate      = useNavigate()
   const location      = useLocation()
+  const isPhone       = useIsPhone()
 
   // Real slides come from Create.tsx via router state (includes imgUrls).
   // Falls back to DEMO_DECK if opened directly (e.g. /present/ABCDEF refresh).
@@ -1192,6 +1194,16 @@ export default function Present() {
         )}
       </AnimatePresence>
 
+      {/* ── Phone: a way out that's always on screen (the bar runs off a phone) ── */}
+      {isPhone && !showExitConfirm && (
+        <button
+          onClick={() => (isPreview ? leavePreview() : setShowExitConfirm(true))}
+          className="fixed right-3 top-[max(env(safe-area-inset-top),12px)] z-[46] flex items-center gap-1.5 rounded-full border border-white/20 bg-black/60 px-3.5 py-2 text-sm font-semibold text-white backdrop-blur-sm transition active:bg-black/80"
+        >
+          <X className="size-4" />{isPreview ? 'Close preview' : 'Exit'}
+        </button>
+      )}
+
       {/* ── End session confirmation ─────────────────────────────────── */}
       <AnimatePresence>
         {showExitConfirm && (
@@ -1199,7 +1211,7 @@ export default function Present() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4 backdrop-blur-sm"
             onClick={() => setShowExitConfirm(false)}
           >
             <motion.div
